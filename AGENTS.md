@@ -31,7 +31,8 @@ The same command runs on GitHub for every push and pull request.
 `npm run e2e` starts the real hub in the pinned pi inside a pseudo-terminal, with a fake model and a
 throwaway agent folder, presses keys and checks the screen, the hub's state and the session files. It
 is not part of `npm run check` because it is slower; run it after changing `index.ts`, `src/hub-editor.ts`,
-`src/show-hub.ts` or `src/sessions.ts`, and after upgrading pi.
+`src/show-hub.ts` or `src/sessions.ts`, and after upgrading pi. GitHub runs it after `npm run check`
+for every push and pull request.
 
 To try an interaction without writing a test, `npm run drive -- --help` lists the steps; it prints
 the screen and the hub's state after each `snapshot` step. See `docs/testing-and-tooling.md`.

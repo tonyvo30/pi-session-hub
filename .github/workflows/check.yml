@@ -13,6 +13,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       # actions/checkout creates a SHA-1 repository and cannot fetch this SHA-256 one.
       - name: Check out
@@ -28,3 +29,5 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      - name: End-to-end scenarios
+        run: npm run e2e

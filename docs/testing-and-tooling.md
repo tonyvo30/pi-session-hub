@@ -107,7 +107,8 @@ or reproduce behavior, then write what should hold as a scenario in `hub.e2e.tes
 - On Windows, `node-pty` can keep Node running after the program in the terminal exits on its own,
   so `drive.ts` ends its process explicitly. Scenarios always stop pi with `stop()`, which does not
   leave it running.
-- CI does not run `npm run e2e` yet.
+- CI runs `npm run e2e` on Ubuntu and Windows after `npm run check` (see below). A scenario that
+  times out fails with the last screen in its error, which is all the job log shows of pi.
 
 ## Manual check
 
@@ -166,8 +167,9 @@ stopping at the first failure. `AGENTS.md` lists the rules; the design of the tw
   developed with 2.51. Tools that assume SHA-1 fail;
   `actions/checkout` is one, so the workflow checks out with plain git commands
   (`git init --object-format=sha256`, then fetch and check out `GITHUB_SHA`).
-- `.github/workflows/check.yml` runs `npm ci` and `npm run check` on Ubuntu and Windows with Node 22,
-  for every push and pull request.
+- `.github/workflows/check.yml` runs `npm ci`, `npm run check` and `npm run e2e` on Ubuntu and Windows
+  with Node 22, for every push and pull request. The end-to-end step runs only when the checks pass,
+  and the job stops after 20 minutes, so a hung pi cannot hold a runner.
 - `.gitattributes` forces LF line endings. Without it, git on Windows checks files out with CRLF and
   Biome's formatter check fails.
 - The workflow's results are public: `https://github.com/tonyvo30/pi-session-hub/actions`.
