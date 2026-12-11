@@ -69,6 +69,9 @@ while filtering; changing the text clears the pick.
 | esc                           |                                                                  | restore the normal editor; pi copies the typed text back                                                                      |
 | anything else                 |                                                                  | base editor behavior (typing, history, autocomplete); a changed filter resets the selection to the top match                  |
 
+While the list takes these keys (`listTakesSelectionKeys`), the hub also reports `capturesViewportInput`,
+so pi's full-screen mode passes page up/down on instead of scrolling the transcript.
+
 Every path that leaves the hub calls `restoreEditor()` first, except a switch from pi's picker opened
 with tab, where pi removes the hub itself; the update check and preview loading then run to completion
 in the background, without effect. It sets `restored` only after

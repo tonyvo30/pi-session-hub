@@ -24,7 +24,7 @@ hand.
 | `builtin-commands.test.ts`  | parsing pi's command list; the copy matches the pinned pi                  |
 | `notices.test.ts`           | counting new changelog entries                                             |
 | `hub-state-probe.test.ts`   | the `PI_HUB_STATE` snapshot file: disabled, written, deduplicated          |
-| `hub-editor.test.ts`        | widths with a preview; row budget; filter; tab; rename; restore            |
+| `hub-editor.test.ts`        | widths; row budget; filter and picking; page keys; tab; rename; restore    |
 | `check-comments.test.ts`    | the comment checker                                                        |
 | `check-duplication.test.ts` | the duplication check, including real jscpd runs                           |
 

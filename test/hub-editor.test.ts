@@ -212,6 +212,85 @@ test("ctrl+r renames the selected session; esc cancels and keeps the list as it 
   assert.equal(editor.getText(), "");
 });
 
+test("up also picks the top match first", () => {
+  const keyActions: Record<string, string> = { "\x1b[A": "tui.select.up" };
+  const arrowKeybindings = {
+    matches: (data: string, action: string) => keyActions[data] === action,
+    getKeys: () => [],
+  } as unknown as KeybindingsManager;
+  const sessions = ["beta one", "beta two"].map((name, index) => ({
+    id: `session-${index}-0000000000`,
+    name,
+    firstMessage: "hi",
+    messageCount: 1,
+    modified: new Date(),
+  })) as SessionInfo[];
+  const editor = new HubEditor(fakeTui, editorTheme, arrowKeybindings, {
+    context: {} as ExtensionCommandContext,
+    pi: {} as ExtensionAPI,
+    cwd: "/project",
+    sessions,
+    notices: [],
+    commandNames: new Set(),
+    registeredCommandNames: new Set(),
+  });
+  for (const character of "beta") editor.handleInput(character);
+  editor.handleInput("\x1b[A");
+  assert.match(editor.render(100).join("\n"), /→ beta one/);
+});
+
+test("page keys move a page, home and end jump to the ends, and the hub captures them from pi", () => {
+  const keyActions: Record<string, string> = {
+    "\x1b[6~": "tui.select.pageDown",
+    "\x1b[5~": "tui.select.pageUp",
+    "\x1b[H": "tui.editor.cursorLineStart",
+    "\x1b[F": "tui.editor.cursorLineEnd",
+    "\x12": "app.session.rename",
+  };
+  const pageKeybindings = {
+    matches: (data: string, action: string) => keyActions[data] === action,
+    getKeys: () => [],
+  } as unknown as KeybindingsManager;
+  const sessions = Array.from({ length: 12 }, (_, index) => ({
+    id: `session-${index}-0000000000`,
+    name: `session ${index}`,
+    firstMessage: "hi",
+    messageCount: 1,
+    modified: new Date(),
+  })) as SessionInfo[];
+  const editor = new HubEditor(fakeTui, editorTheme, pageKeybindings, {
+    context: {} as ExtensionCommandContext,
+    pi: {} as ExtensionAPI,
+    cwd: "/project",
+    sessions,
+    notices: [],
+    commandNames: new Set(),
+    registeredCommandNames: new Set(),
+  });
+  const selectedRow = (): string | undefined =>
+    editor
+      .render(100)
+      .find((line) => line.startsWith("→"))
+      ?.match(/session \d+/)?.[0];
+
+  assert.equal(editor.capturesViewportInput, true);
+  editor.handleInput("\x1b[6~");
+  assert.equal(selectedRow(), "session 8");
+  editor.handleInput("\x1b[F");
+  assert.equal(selectedRow(), "session 11");
+  editor.handleInput("\x1b[5~");
+  assert.equal(selectedRow(), "session 3");
+  editor.handleInput("\x1b[H");
+  assert.equal(selectedRow(), "session 0");
+
+  editor.setText("/model");
+  assert.equal(editor.capturesViewportInput, false);
+  editor.setText("");
+  editor.handleInput("\x12");
+  assert.equal(editor.capturesViewportInput, false);
+  assert.match(editor.render(100).join("\n"), /enter saves the name · esc cancels/);
+});
+
 test("a failed restore can be retried with esc", () => {
   let attempts = 0;
   const context = {

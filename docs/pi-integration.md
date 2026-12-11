@@ -98,6 +98,14 @@ pi shares its interactive theme only as `globalThis[Symbol.for("@earendil-works/
 The older `@mariozechner/...` key is kept for older pi versions. If neither is found, the hub renders
 unstyled, and on a pi newer than `THEME_KEY_LAST_VERIFIED_PI_VERSION` it shows a warning notice.
 
+### Full-screen mode takes page keys first
+
+In full-screen (alternate screen) mode, pi-tui uses page up/down to scroll the transcript before the
+focused component sees them, unless the component's `capturesViewportInput` is true. pi's editor sets
+it only while autocomplete is open; the hub also sets it while its list takes the selection keys.
+Without it, page keys never reach the hub, which the unit tests cannot see because they call
+`handleInput` directly; the end-to-end page-key scenario does.
+
 ### pi-tui stops the TUI on a line that is too wide
 
 If any rendered line is wider than the terminal, pi-tui writes a crash log and stops. Every line the

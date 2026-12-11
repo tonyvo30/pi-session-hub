@@ -263,10 +263,22 @@ export class HubEditor extends CustomEditor {
     else this.submitAsNewSessionPrompt(text);
   }
 
+  override get capturesViewportInput(): boolean {
+    // pi-api: in full-screen mode pi-tui scrolls the transcript with page keys unless the focused
+    // component captures them, so the hub captures them while its list takes the selection keys.
+    return super.capturesViewportInput || this.listTakesSelectionKeys();
+  }
+
+  private listTakesSelectionKeys(): boolean {
+    if (this.restored || this.renameTarget) return false;
+    if (this.getText() === "") return true;
+    return this.currentFilter() !== "" && this.visibleSessions().length > 0;
+  }
+
   private handleSelectionKey(data: string): boolean {
+    if (!this.listTakesSelectionKeys()) return false;
     const isEditorEmpty = this.getText() === "";
     const visibleCount = this.visibleSessions().length;
-    if (!isEditorEmpty && (this.currentFilter() === "" || visibleCount === 0)) return false;
     const keybindings = this.keybindingManager;
     const pageSize = this.lastMaxVisibleSessions;
     let targetIndex: number;

@@ -16,6 +16,15 @@ function sessionFiles(agentFolder: string): string[] {
     .map((name) => join(sessionsFolder, name));
 }
 
+function sessionNamesInFiles(agentFolder: string): string[] {
+  return sessionFiles(agentFolder).flatMap((sessionFile) =>
+    readFileSync(sessionFile, "utf8")
+      .split("\n")
+      .filter((line) => line.includes('"session_info"'))
+      .map((line) => (JSON.parse(line) as { name?: string }).name ?? ""),
+  );
+}
+
 function sessionHeader(sessionFile: string): { type: string; parentSession?: string } {
   const firstLine = readFileSync(sessionFile, "utf8").split("\n")[0] ?? "";
   return JSON.parse(firstLine);
@@ -68,6 +77,7 @@ test("/exit returns to the hub; arrows move the selection and the preview, enter
     const [secondId, firstId] = hub.matchingSessionIds;
     assert.equal(hub.selectedSessionId, secondId);
     await run.terminal.waitForScreen(`‹ ${FAKE_REPLY_PREFIX}second topic`);
+    await run.terminal.waitForScreen("› second topic");
 
     run.terminal.press("down");
     await run.waitForState((state) => state.selectedSessionId === firstId);
@@ -122,6 +132,58 @@ test("typing after a pick clears it, and enter then starts a new session", {
     await run.waitForState((state) => state.filter === "gamm" && !state.matchPicked);
     run.terminal.press("enter");
     await run.terminal.waitForScreen(`${FAKE_REPLY_PREFIX}gamm`);
+  } finally {
+    await run.stop();
+  }
+});
+
+test("page up/down move a page of rows and home/end jump to the ends, with pi in full-screen mode", {
+  timeout: SCENARIO_TIMEOUT_MS,
+}, async () => {
+  const run = startHub({ rows: 16 });
+  try {
+    for (const topic of ["one", "two", "three", "four", "five"]) {
+      await createSessionFromHub(run, `${topic} notes`);
+    }
+    const hub = await run.waitForState((state) => state.sessionCount === 5);
+    const ids = hub.matchingSessionIds;
+    const pageSize = hub.sessionRowLimit;
+    assert.ok(pageSize < ids.length - 1, `a page (${pageSize}) must be shorter than the list`);
+
+    run.terminal.press("pageDown");
+    await run.waitForState((state) => state.selectedSessionId === ids[pageSize]);
+    run.terminal.press("end");
+    await run.waitForState((state) => state.selectedSessionId === ids[4]);
+    run.terminal.press("pageUp");
+    await run.waitForState((state) => state.selectedSessionId === ids[4 - pageSize]);
+    run.terminal.press("home");
+    await run.waitForState((state) => state.selectedSessionId === ids[0]);
+  } finally {
+    await run.stop();
+  }
+});
+
+test("ctrl+r on a picked match renames it and keeps the filter", {
+  timeout: SCENARIO_TIMEOUT_MS,
+}, async () => {
+  const run = startHub();
+  try {
+    await createSessionFromHub(run, "alpha notes");
+    await createSessionFromHub(run, "beta notes");
+    run.terminal.type("beta");
+    run.terminal.press("down");
+    const picked = await run.waitForState((state) => state.matchPicked);
+    const betaId = picked.selectedSessionId;
+
+    run.terminal.press("ctrl+r");
+    await run.waitForState((state) => state.mode === "rename" && state.editorText === "");
+    run.terminal.type("Beta renamed");
+    run.terminal.press("enter");
+    const afterRename = await run.waitForState((state) => state.mode === "filter");
+    assert.equal(afterRename.editorText, "beta");
+    assert.deepEqual(afterRename.matchingSessionIds, [betaId]);
+    await run.terminal.waitForScreen("Beta renamed");
+    assert.deepEqual(sessionNamesInFiles(run.sandbox.agentFolder), ["Beta renamed"]);
   } finally {
     await run.stop();
   }
@@ -208,6 +270,7 @@ test("ctrl+r renames the selected session; esc cancels a rename", {
     run.terminal.press("enter");
     await run.waitForState((state) => state.mode === "browse" && state.editorText === "");
     await run.terminal.waitForScreen("Renamed zeta");
+    assert.deepEqual(sessionNamesInFiles(run.sandbox.agentFolder), ["Renamed zeta"]);
 
     run.terminal.press("ctrl+r");
     await run.waitForState((state) => state.mode === "rename");
@@ -215,6 +278,7 @@ test("ctrl+r renames the selected session; esc cancels a rename", {
     run.terminal.press("escape");
     await run.waitForState((state) => state.mode === "browse" && !state.restored);
     await run.terminal.waitForScreenWithout("discarded");
+    assert.deepEqual(sessionNamesInFiles(run.sandbox.agentFolder), ["Renamed zeta"]);
   } finally {
     await run.stop();
   }
