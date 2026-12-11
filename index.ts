@@ -161,7 +161,7 @@ function getLiveTheme(): HubTheme {
   if (!themeLookupWarned && cmpVersions(VERSION, THEME_KEY_LAST_VERIFIED_PI_VERSION) > 0) {
     themeLookupWarned = true;
     console.warn(
-      `pi hub: live theme not found under the globalThis symbol keys (last verified on pi v${THEME_KEY_LAST_VERIFIED_PI_VERSION}, running v${VERSION}); rendering unstyled — check THEME_SYMBOL_KEYS in hub.ts`,
+      `pi hub: live theme not found under the globalThis symbol keys (last verified on pi v${THEME_KEY_LAST_VERIFIED_PI_VERSION}, running v${VERSION}); rendering unstyled — check THEME_SYMBOL_KEYS in hub/index.ts`,
     );
   }
   return NOOP_THEME;
@@ -382,7 +382,7 @@ function buildLocalNotices(ctx: ExtensionContext): Notice[] {
     if (missing.length > 0) {
       notices.push({
         color: "warning",
-        text: `new pi built-in command(s) /${missing.join(", /")} missing from BUILTIN_COMMAND_NAMES — update hub.ts (until then they start new sessions)`,
+        text: `new pi built-in command(s) /${missing.join(", /")} missing from BUILTIN_COMMAND_NAMES — update hub/index.ts (until then they start new sessions)`,
       });
     }
   } else if (cmpVersions(VERSION, "0.84.2") > 0) {
@@ -391,7 +391,7 @@ function buildLocalNotices(ctx: ExtensionContext): Notice[] {
     // exists precisely to fail visibly.
     console.warn(
       "[hub] could not parse the installed pi's built-in slash-command list — " +
-        "the built-in mirror in hub.ts may be stale",
+        "the built-in mirror in hub/index.ts may be stale",
     );
   }
   return notices;
