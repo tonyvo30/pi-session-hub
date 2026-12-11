@@ -2,18 +2,61 @@
 
 A startup and session-switching hub extension for the pi coding agent.
 
-It shows the sessions for the current directory above a full pi editor: pick
-one to continue, or type a prompt, slash command or `!bash` command. It opens on
-plain `pi` startup, after `/exit`, and on demand with `/hub`. Run pi with
-`--no-hub` to skip the automatic hub.
+## What it does
 
-See the header comment in `index.ts` for the full behavior and limitations.
+The hub is a full pi editor with the sessions for the current directory listed above the input line.
+It opens:
+
+- on plain `pi` startup, in a new empty session: pick a session to continue, or press esc to stay in
+  the fresh session;
+- after `/exit`, which starts a new session linked to the one you left and returns you to the hub;
+- on demand with `/hub`.
+
+In the hub:
+
+- ↑↓ select a session and enter opens it. The list shows each session's name (or first message), when
+  it last changed and its message count, most recent first.
+- Slash commands (built-in, extension, prompt templates, skills) run as if typed in the normal editor,
+  with the usual autocomplete. `!command` runs as bash.
+- Any other text starts a new session and sends the text as its first prompt. In an already-empty
+  session it is sent directly.
+- esc returns to the normal editor and keeps what you typed.
+
+The hub also shows notices: the pi version and new changelog entries, an untrusted-project warning, and
+update checks for pi and for the npm packages in `settings.json`. Update checks run in the background,
+are cached for six hours in `~/.pi/agent/hub-cache.json`, and use only the cache when `PI_OFFLINE` is
+set.
+
+## Commands and flags
+
+- `/hub`: show the hub. `/hub <sessionId>` opens a session by id or by a prefix of 8+ characters.
+- `/exit`: leave the session and return to the hub. In an empty session it quits pi.
+- `pi --no-hub`: skip the automatic hub at startup and after `/exit`. `/hub` still works.
+- `PI_HUB_DEBUG=<file>`: append input and selection events to a debug log.
+
+## Limitations
+
+- Pi does not export its built-in command list, so the hub keeps a copy in `src/builtin-commands.ts`.
+  A built-in added in a newer pi is treated as prompt text until the copy is updated; the hub shows a
+  notice when it detects one.
+- `pi -c`, `pi -r`, `--session` and `--fork` load a session with messages, so the hub is skipped.
+- Only sessions stored for the exact current directory are listed.
 
 ## Install
 
-Pi loads extensions from `~/.pi/agent/extensions/<name>/index.ts`, so clone the
-repository there:
+Pi loads extensions from `~/.pi/agent/extensions/<name>/index.ts`, so clone the repository there:
 
 ```sh
 git clone https://github.com/tonyvo30/pi-session-hub.git ~/.pi/agent/extensions/hub
 ```
+
+The extension needs no `npm install` to run.
+
+## Development
+
+```sh
+npm install
+npm run check
+```
+
+See `AGENTS.md` for the checks, layout and code rules.
