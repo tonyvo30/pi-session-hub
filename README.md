@@ -15,5 +15,5 @@ Pi loads extensions from `~/.pi/agent/extensions/<name>/index.ts`, so clone the
 repository there:
 
 ```sh
-git clone <repository-url> ~/.pi/agent/extensions/hub
+git clone https://github.com/tonyvo30/pi-session-hub.git ~/.pi/agent/extensions/hub
 ```
