@@ -328,6 +328,47 @@ test("ctrl+r renames the selected session; esc cancels a rename", {
   }
 });
 
+test("ctrl+d asks before deleting a session; esc keeps it and enter deletes it", {
+  timeout: SCENARIO_TIMEOUT_MS,
+}, async () => {
+  const run = startHub();
+  try {
+    await createSessionFromHub(run, "keep notes");
+    await createSessionFromHub(run, "doomed notes");
+    assert.equal(sessionFiles(run.sandbox.agentFolder).length, 2);
+
+    run.terminal.press("ctrl+d");
+    await run.waitForState((state) => state.mode === "delete");
+    await run.terminal.waitForScreen('delete "doomed notes"?');
+    run.terminal.press("escape");
+    await run.waitForState((state) => state.mode === "browse" && !state.restored);
+    assert.equal(sessionFiles(run.sandbox.agentFolder).length, 2);
+
+    run.terminal.press("ctrl+d");
+    await run.waitForState((state) => state.mode === "delete");
+    run.terminal.press("enter");
+    await run.waitForState((state) => state.mode === "browse" && state.sessionCount === 1);
+    await run.terminal.waitForScreen(/"doomed notes" (deleted permanently|moved to the trash)/);
+    assert.equal(sessionFiles(run.sandbox.agentFolder).length, 1);
+    assert.equal(run.terminal.hasExited(), false);
+  } finally {
+    await run.stop();
+  }
+});
+
+test("ctrl+d on an empty hub does not quit pi", { timeout: SCENARIO_TIMEOUT_MS }, async () => {
+  const run = startHub();
+  try {
+    await run.terminal.waitForScreen(EMPTY_HUB_TEXT);
+    run.terminal.press("ctrl+d");
+    await run.terminal.waitForQuiet(500);
+    assert.equal(run.terminal.hasExited(), false);
+    assert.equal(run.readState()?.restored, false);
+  } finally {
+    await run.stop();
+  }
+});
+
 test("slash commands and !bash run from the hub", { timeout: SCENARIO_TIMEOUT_MS }, async () => {
   const run = startHub();
   try {

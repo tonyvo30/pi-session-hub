@@ -24,6 +24,9 @@ In the hub:
 - Tab (with the input empty) opens pi's own session picker on all folders, where you can search and
   delete sessions; tab there switches back to this folder, and esc returns to the hub.
 - ctrl+r renames the selected session.
+- ctrl+d deletes the selected session after you confirm with enter (esc keeps it), as in `/resume`. Like
+  pi, the hub uses the `trash` command when one is installed and otherwise deletes the file for good.
+  In the hub, ctrl+d never quits pi; use `/quit`.
 - Slash commands (built-in, extension, prompt templates, skills) run as if typed in the normal editor,
   with the usual autocomplete. `!command` runs as bash.
 - Any other text starts a new session and sends the text as its first prompt. In an already-empty

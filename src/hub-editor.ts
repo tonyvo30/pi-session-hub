@@ -33,9 +33,11 @@ import {
 } from "./session-text.ts";
 import { buildSessionTreeRows, type SessionTreeRow } from "./session-tree.ts";
 import {
+  deleteSessionFile,
   hasMessagesOrUnreadable,
   listNonEmptySessionsNewestFirst,
   renameSession,
+  type SessionDeletion,
   safeNotify,
   switchToSessionById,
 } from "./sessions.ts";
@@ -51,6 +53,7 @@ const FILTER_FOOTER_TEXT =
   "↑↓ pick a match to open it · enter starts a new session with this text · esc back";
 const FILTER_PICKED_FOOTER_TEXT = "enter opens the picked session · keep typing to refine · esc back";
 const RENAME_FOOTER_TEXT = "enter saves the name · esc cancels";
+const DELETE_FOOTER_TEXT = "enter deletes the session · esc keeps it";
 
 export interface HubEditorOptions {
   context: ExtensionCommandContext;
@@ -61,6 +64,7 @@ export interface HubEditorOptions {
   commandNames: Set<string>;
   registeredCommandNames: Set<string>;
   readSessionPreview?: SessionPreviewReader;
+  deleteSessionFile?: (path: string) => Promise<SessionDeletion>;
 }
 
 export class HubEditor extends CustomEditor {
@@ -76,6 +80,7 @@ export class HubEditor extends CustomEditor {
   private lastMaxVisibleSessions = MAXIMUM_VISIBLE_SESSIONS;
   private previewCache: SessionPreviewCache;
   private renameTarget: SessionInfo | undefined;
+  private deleteTarget: SessionInfo | undefined;
   private sessionTree: { sessions: SessionInfo[]; rows: SessionTreeRow[] } | undefined;
   private textBeforeRename = "";
   private stateProbe = new HubStateProbe();
@@ -92,7 +97,8 @@ export class HubEditor extends CustomEditor {
     this.options = options;
     this.hubTheme = getLiveThemeOrUnstyled();
     this.onEscape = () => {
-      if (this.renameTarget) this.finishRename(false);
+      if (this.deleteTarget) this.cancelDelete();
+      else if (this.renameTarget) this.finishRename(false);
       else this.restoreEditor();
     };
     this.previewCache = new SessionPreviewCache(
@@ -132,6 +138,7 @@ export class HubEditor extends CustomEditor {
   }
 
   private currentMode(): HubMode {
+    if (this.deleteTarget) return "delete";
     if (this.renameTarget) return "rename";
     return this.currentFilter() === "" ? "browse" : "filter";
   }
@@ -162,6 +169,11 @@ export class HubEditor extends CustomEditor {
   override handleInput(data: string): void {
     this.appendDebugEvent({ event: "input", data });
     const keybindings = this.keybindingManager;
+    if (this.deleteTarget) {
+      if (keybindings.matches(data, "tui.select.confirm")) this.confirmDelete();
+      else if (keybindings.matches(data, "tui.select.cancel")) this.cancelDelete();
+      return;
+    }
     if (this.renameTarget) {
       if (keybindings.matches(data, "tui.input.submit") && !this.isShowingAutocomplete()) {
         this.finishRename(true);
@@ -186,13 +198,68 @@ export class HubEditor extends CustomEditor {
       return true;
     }
     if (keybindings.matches(data, "app.session.rename")) {
-      const isPicked = this.getText() === "" || (this.matchPicked && this.currentFilter() !== "");
-      const selected = isPicked ? this.selectedSession() : undefined;
-      if (!selected) return false;
-      this.startRename(selected);
+      const picked = this.pickedSession();
+      if (!picked) return false;
+      this.startRename(picked);
       return true;
     }
+    const isEditorEmpty = this.getText() === "";
+    const isDeleteKey =
+      keybindings.matches(data, "app.session.delete") ||
+      (isEditorEmpty && keybindings.matches(data, "app.session.deleteNoninvasive"));
+    if (isDeleteKey) {
+      const picked = this.pickedSession();
+      if (picked) this.startDelete(picked);
+      return picked !== undefined || isEditorEmpty;
+    }
     return this.handleSelectionKey(data);
+  }
+
+  private pickedSession(): SessionInfo | undefined {
+    const isPicked = this.getText() === "" || (this.matchPicked && this.currentFilter() !== "");
+    return isPicked ? this.selectedSession() : undefined;
+  }
+
+  private openSessionFile(): string | undefined {
+    try {
+      return this.options.context.sessionManager.getSessionFile();
+    } catch {
+      return undefined;
+    }
+  }
+
+  private startDelete(session: SessionInfo): void {
+    if (session.path === this.openSessionFile()) {
+      safeNotify(this.options.context, "The open session cannot be deleted", "warning");
+      return;
+    }
+    this.deleteTarget = session;
+    this.tui.requestRender();
+  }
+
+  private cancelDelete(): void {
+    this.deleteTarget = undefined;
+    this.tui.requestRender();
+  }
+
+  private confirmDelete(): void {
+    const session = this.deleteTarget;
+    this.deleteTarget = undefined;
+    if (!session) return;
+    const deleteFile = this.options.deleteSessionFile ?? deleteSessionFile;
+    void deleteFile(session.path).then((result) => {
+      const label = sessionLabel(session);
+      if (!result.deleted) {
+        safeNotify(this.options.context, `Deleting "${label}" failed: ${result.error}`);
+      } else {
+        this.options.sessions = this.options.sessions.filter((listed) => listed.id !== session.id);
+        this.selectedIndex = Math.max(0, Math.min(this.selectedIndex, this.visibleSessions().length - 1));
+        const how = result.method === "trash" ? "moved to the trash" : "deleted permanently";
+        safeNotify(this.options.context, `"${label}" ${how}`, "info");
+      }
+      this.tui.requestRender();
+    });
+    this.tui.requestRender();
   }
 
   private openResumePickerForAllFolders(tabKeyData: string): void {
@@ -272,7 +339,7 @@ export class HubEditor extends CustomEditor {
   }
 
   private listTakesSelectionKeys(): boolean {
-    if (this.restored || this.renameTarget) return false;
+    if (this.restored || this.renameTarget || this.deleteTarget) return false;
     if (this.getText() === "") return true;
     return this.currentFilter() !== "" && this.visibleSessions().length > 0;
   }
@@ -482,13 +549,16 @@ export class HubEditor extends CustomEditor {
   }
 
   private footerText(): string {
+    if (this.deleteTarget) return DELETE_FOOTER_TEXT;
     if (this.renameTarget) return RENAME_FOOTER_TEXT;
     if (this.currentFilter() === "") {
       const hints = ["↑↓ select", "enter open", "type to filter or start a session"];
       const resumeKey = this.keyNames("tui.input.tab");
       const renameKey = this.keyNames("app.session.rename");
+      const deleteKey = this.keyNames("app.session.delete");
       if (resumeKey) hints.push(`${resumeKey} all folders`);
       if (renameKey) hints.push(`${renameKey} rename`);
+      if (deleteKey) hints.push(`${deleteKey} delete`);
       hints.push("/cmd", "!bash", "esc back");
       return hints.join(" · ");
     }
@@ -517,12 +587,14 @@ export class HubEditor extends CustomEditor {
       return [theme.fg("muted", "no match here — /resume searches all folders")];
     }
     const plural = allSessionCount === 1 ? "" : "s";
-    const headerText = this.renameTarget
-      ? `new name for "${sessionLabel(this.renameTarget)}" — type it below`
-      : isFiltering
-        ? `${sessions.length} of ${allSessionCount} session${plural} match`
-        : `${allSessionCount} session${plural} for this directory — most recent first, forks nested`;
-    const lines = [theme.fg("muted", headerText)];
+    const headerText = this.deleteTarget
+      ? `delete "${sessionLabel(this.deleteTarget)}"? enter deletes it, esc keeps it`
+      : this.renameTarget
+        ? `new name for "${sessionLabel(this.renameTarget)}" — type it below`
+        : isFiltering
+          ? `${sessions.length} of ${allSessionCount} session${plural} match`
+          : `${allSessionCount} session${plural} for this directory — most recent first, forks nested`;
+    const lines = [theme.fg(this.deleteTarget ? "warning" : "muted", headerText)];
     const showSelection = this.isSelectionShown();
     const treePrefixes = new Map(
       isFiltering ? [] : this.sessionTreeRows().map((row) => [row.session.id, row.treePrefix]),
@@ -540,7 +612,8 @@ export class HubEditor extends CustomEditor {
       const marker = isSelected ? "→" : " ";
       const leftWidth = 2 + visibleWidth(treePrefix) + visibleWidth(label);
       const spacing = " ".repeat(Math.max(1, width - leftWidth - visibleWidth(ageColumn)));
-      const labelColor = isSelected ? "accent" : "text";
+      const isDeleteTarget = session.id === this.deleteTarget?.id;
+      const labelColor = isDeleteTarget ? "warning" : isSelected ? "accent" : "text";
       lines.push(
         `${theme.fg(labelColor, `${marker} `)}${theme.fg("dim", treePrefix)}${theme.fg(labelColor, label)}` +
           `${spacing}${theme.fg("dim", ageColumn)}`,

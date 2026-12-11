@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { type SessionInfo, SessionManager } from "@earendil-works/pi-coding-agent";
-import { findSessionByIdOrPrefix, hasMessagesOrUnreadable, renameSession } from "../src/sessions.ts";
+import {
+  deleteSessionFile,
+  findSessionByIdOrPrefix,
+  hasMessagesOrUnreadable,
+  renameSession,
+} from "../src/sessions.ts";
 
 const sessions = [
   { id: "aaaaaaaa-1111-0000-0000-000000000000" },
@@ -92,4 +97,41 @@ test("a failed rename is reported, not thrown", () => {
   const session = { path: "/sessions/open.jsonl" } as SessionInfo;
   assert.equal(renameSession(fakeContext(session.path, notices), pi, session, "x"), false);
   assert.match(notices[0] ?? "", /Rename failed: disk full/);
+});
+
+test("deleting uses the trash command when it succeeds", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "hub-delete-"));
+  const path = writeSessionFile(folder);
+  const trashCalls: string[][] = [];
+  const result = await deleteSessionFile(path, (args) => {
+    trashCalls.push(args);
+    return { status: 0 };
+  });
+  assert.deepEqual(result, { deleted: true, method: "trash" });
+  assert.deepEqual(trashCalls, [[path]]);
+});
+
+test("without a working trash command, the file is removed for good", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "hub-delete-"));
+  const path = writeSessionFile(folder);
+  const result = await deleteSessionFile(path, () => ({ status: null }));
+  assert.deepEqual(result, { deleted: true, method: "unlink" });
+  assert.equal(existsSync(path), false);
+});
+
+test("a path starting with a dash reaches trash as a path, not an option", async () => {
+  const trashCalls: string[][] = [];
+  await deleteSessionFile("-rf.jsonl", (args) => {
+    trashCalls.push(args);
+    return { status: 0 };
+  });
+  assert.deepEqual(trashCalls, [["--", "-rf.jsonl"]]);
+});
+
+test("a failed delete is reported, not thrown", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "hub-delete-"));
+  const notAFile = join(folder, "folder.jsonl");
+  mkdirSync(notAFile);
+  const result = await deleteSessionFile(notAFile, () => ({ status: 1 }));
+  assert.equal(result.deleted, false);
 });

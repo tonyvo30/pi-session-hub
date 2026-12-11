@@ -20,7 +20,7 @@ hand.
 | `session-text.test.ts`      | escape stripping, labels, short ages, relative times, home paths, filter    |
 | `session-tree.test.ts`      | fork nesting and prefixes, ordering, unlisted parents, Windows paths, loops |
 | `session-preview.test.ts`   | finding the last exchange, reading a file's tail, the preview cache         |
-| `sessions.test.ts`          | finding sessions by id or prefix; unreadable sessions; renaming             |
+| `sessions.test.ts`          | finding sessions by id or prefix; unreadable sessions; renaming; deleting   |
 | `update-check.test.ts`      | which update notices appear; parsing `npm view` output                      |
 | `builtin-commands.test.ts`  | parsing pi's command list; the copy matches the pinned pi                   |
 | `notices.test.ts`           | counting new changelog entries                                              |
@@ -78,7 +78,7 @@ It knows nothing about the hub, so it can drive pi with any extension:
 
 With the hub's state probe set (`PI_HUB_STATE=<file>`), the hub writes one JSON object to the file
 whenever what it shows changes, and once more when it closes: `restored`, `mode` (`browse`, `filter`
-or `rename`), `editorText`, `filter`, `matchPicked`, `selectedSessionId` (`null` when no row is
+`rename` or `delete`), `editorText`, `filter`, `matchPicked`, `selectedSessionId` (`null` when no row is
 marked), `matchingSessionIds` (newest first), `sessionCount`, `sessionRowLimit` and `previewShown`.
 While pi's own pickers are open over the hub the file keeps the hub's last state; when pi switches
 sessions, `restored` becomes `true`.
@@ -126,7 +126,8 @@ not yet covered with a scenario.
    Text matching nothing points at `/resume`.
 6. With the input empty, tab opens pi's session picker showing all folders; esc there returns to the
    hub. ctrl+r on a
-   session asks for a new name; enter saves it, and the row shows it at once; esc cancels.
+   session asks for a new name; enter saves it, and the row shows it at once; esc cancels. ctrl+d asks
+   before deleting; esc keeps the session, enter deletes it. ctrl+d on an empty hub does not quit pi.
 7. In the hub, `/model` opens the model picker, `!echo hi` runs bash, and esc returns to the normal
    editor keeping the typed text.
 8. Narrow the terminal to about 30 columns, then shorten it to about 20 rows, with the hub open: it

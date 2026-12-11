@@ -122,6 +122,17 @@ the format pi's own session listing reads: JSON lines, message entries shaped
 the preview. Check `buildSessionInfo` and `extractTextContent` in `dist/core/session-manager.js` when
 upgrading.
 
+### Deleting a session
+
+pi has no API for deleting a session. `deleteSessionFile` copies what pi's `/resume` picker does: run
+the `trash` command without a shell, with `--` before a path that starts with `-`; if it fails and the
+file is still there, delete the file. On a system without a `trash` program (most Windows setups), a
+delete is permanent, in pi's picker and in the hub alike. The open session cannot be deleted.
+
+ctrl+d is bound to both `app.exit` ("exit when the editor is empty") and `app.session.delete`.
+`CustomEditor` would run `app.exit` on an empty editor, so the hub handles ctrl+d before passing keys
+to it.
+
 ### Renaming another session
 
 Interactive mode keeps the open session's name in memory, so renaming it goes through

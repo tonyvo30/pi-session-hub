@@ -1,3 +1,6 @@
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { unlink } from "node:fs/promises";
 import {
   type ExtensionCommandContext,
   type SessionInfo,
@@ -73,6 +76,27 @@ export function renameSession(
   } catch (error) {
     safeNotify(context, `Rename failed: ${describeError(error)}`);
     return false;
+  }
+}
+
+export type SessionDeletion =
+  | { deleted: true; method: "trash" | "unlink" }
+  | { deleted: false; error: string };
+
+// pi-api: pi's /resume picker deletes the same way: the `trash` command when it is installed,
+// otherwise the file is removed for good.
+export async function deleteSessionFile(
+  path: string,
+  runTrash: (args: string[]) => { status: number | null } = (args) => spawnSync("trash", args),
+): Promise<SessionDeletion> {
+  // security: no shell, and "--" keeps a path that starts with "-" from being read as an option.
+  const trashResult = runTrash(path.startsWith("-") ? ["--", path] : [path]);
+  if (trashResult.status === 0 || !existsSync(path)) return { deleted: true, method: "trash" };
+  try {
+    await unlink(path);
+    return { deleted: true, method: "unlink" };
+  } catch (error) {
+    return { deleted: false, error: describeError(error) };
   }
 }
 

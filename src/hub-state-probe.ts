@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 
 export const HUB_STATE_FILE_VARIABLE = "PI_HUB_STATE";
 
-export type HubMode = "browse" | "filter" | "rename";
+export type HubMode = "browse" | "filter" | "rename" | "delete";
 
 export interface HubStateSnapshot {
   restored: boolean;

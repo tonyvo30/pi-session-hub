@@ -337,6 +337,110 @@ test("rows nest forks while browsing, list matches flat while filtering, and end
   );
 });
 
+test("ctrl+d asks before deleting the selected session; other keys are ignored and esc keeps it", async () => {
+  const keyActions: Record<string, string[]> = {
+    "\x04": ["app.session.delete", "app.exit"],
+    "\r": ["tui.input.submit", "tui.select.confirm"],
+    "\x1b": ["tui.select.cancel", "app.interrupt"],
+  };
+  const deleteKeybindings = {
+    matches: (data: string, action: string) => keyActions[data]?.includes(action) ?? false,
+    getKeys: () => [],
+  } as unknown as KeybindingsManager;
+  const sessions = ["alpha", "beta"].map((name, index) => ({
+    id: `session-${index}-0000000000`,
+    path: `/sessions/${name}.jsonl`,
+    name,
+    firstMessage: "hi",
+    messageCount: 1,
+    modified: new Date(Date.now() - index * 60_000),
+  })) as SessionInfo[];
+  const deletedPaths: string[] = [];
+  const notices: string[] = [];
+  const editor = new HubEditor(fakeTui, editorTheme, deleteKeybindings, {
+    context: {
+      hasUI: true,
+      ui: { notify: (message: string) => notices.push(message) },
+      sessionManager: { getSessionFile: () => "/sessions/open.jsonl" },
+    } as unknown as ExtensionCommandContext,
+    pi: {} as ExtensionAPI,
+    cwd: "/project",
+    sessions,
+    notices: [],
+    commandNames: new Set(),
+    registeredCommandNames: new Set(),
+    deleteSessionFile: async (path) => {
+      deletedPaths.push(path);
+      return { deleted: true, method: "unlink" };
+    },
+  });
+  let exitRequests = 0;
+  editor.actionHandlers.set("app.exit", () => exitRequests++);
+  const renderedText = (): string => editor.render(100).join("\n");
+
+  editor.handleInput("\x04");
+  assert.match(renderedText(), /delete "alpha"\? enter deletes it, esc keeps it/);
+  assert.equal(editor.capturesViewportInput, false);
+  editor.handleInput("x");
+  assert.equal(editor.getText(), "");
+  editor.handleInput("\x1b");
+  assert.doesNotMatch(renderedText(), /delete "alpha"/);
+  assert.equal(editor.isRestored(), false);
+  assert.deepEqual(deletedPaths, []);
+
+  editor.handleInput("\x04");
+  editor.handleInput("\r");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(deletedPaths, ["/sessions/alpha.jsonl"]);
+  assert.doesNotMatch(renderedText(), /alpha/);
+  assert.match(renderedText(), /→ beta/);
+  assert.match(notices.at(-1) ?? "", /"alpha" deleted permanently/);
+  assert.equal(exitRequests, 0);
+});
+
+test("ctrl+d never quits pi from an empty hub, and the open session cannot be deleted", () => {
+  const keyActions: Record<string, string[]> = { "\x04": ["app.session.delete", "app.exit"] };
+  const deleteKeybindings = {
+    matches: (data: string, action: string) => keyActions[data]?.includes(action) ?? false,
+    getKeys: () => [],
+  } as unknown as KeybindingsManager;
+  const notices: string[] = [];
+  const context = {
+    hasUI: true,
+    ui: { notify: (message: string) => notices.push(message) },
+    sessionManager: { getSessionFile: () => "/sessions/open.jsonl" },
+  } as unknown as ExtensionCommandContext;
+  const makeHub = (sessions: SessionInfo[]): HubEditor =>
+    new HubEditor(fakeTui, editorTheme, deleteKeybindings, {
+      context,
+      pi: {} as ExtensionAPI,
+      cwd: "/project",
+      sessions,
+      notices: [],
+      commandNames: new Set(),
+      registeredCommandNames: new Set(),
+    });
+  let exitRequests = 0;
+
+  const emptyHub = makeHub([]);
+  emptyHub.actionHandlers.set("app.exit", () => exitRequests++);
+  emptyHub.handleInput("\x04");
+  assert.equal(exitRequests, 0);
+
+  const openSession = {
+    id: "open-0000000000",
+    path: "/sessions/open.jsonl",
+    name: "open one",
+    firstMessage: "hi",
+    messageCount: 1,
+    modified: new Date(),
+  } as SessionInfo;
+  const hubWithOpenSession = makeHub([openSession]);
+  hubWithOpenSession.handleInput("\x04");
+  assert.doesNotMatch(hubWithOpenSession.render(100).join("\n"), /delete "open one"/);
+  assert.match(notices.at(-1) ?? "", /open session cannot be deleted/);
+});
+
 test("a failed restore can be retried with esc", () => {
   let attempts = 0;
   const context = {
