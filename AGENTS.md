@@ -9,6 +9,7 @@ Run `npm run check` before every commit. It runs, in order:
 - `npm run typecheck`: TypeScript in strict mode against pi's real type definitions.
 - `npm run lint`: Biome lint and formatting (`npm run format` applies fixes).
 - `npm run check-comments`: the comment rules below.
+- `npm run check-duplication`: the rule of three below.
 - `npm test`: Node's built-in test runner over `test/**/*.test.ts`.
 
 The same command runs on GitHub for every push and pull request.
@@ -18,7 +19,7 @@ The same command runs on GitHub for every push and pull request.
 - `index.ts`: the entry point pi loads; registers `--no-hub`, `/hub`, `/exit` and the startup hook.
 - `src/`: one module per concern (hub editor, update check, session text, versions, and so on).
 - `test/`: one test file per module.
-- `scripts/check-comments.ts`: the comment checker.
+- `scripts/check-comments.ts` and `scripts/check-duplication.ts`: the comment and rule-of-three checks.
 
 Relative imports use the `.ts` extension, so Node can run the files directly and pi's loader can too.
 Pi maps `@earendil-works/*` imports to the running pi, so the copy in `devDependencies` is only for
@@ -43,8 +44,14 @@ broken. No history, no narration, no restating the code. List the current ones w
 
 ## Conventions
 
+Only the rule of three is checked automatically; the others are for review.
+
 - Full, self-evident names: `lastUpdated`, not `lu`. Keep only canonical short forms (`r`/`g`/`b`,
   loop `index`, `a`/`b` in a two-argument comparator).
 - Names are complete phrases, not fragments ending in a conjunction.
 - Rule of three: extract shared code when it appears a third time. Tests may repeat themselves.
+  `npm run check-duplication` runs jscpd over `index.ts`, `src/` and `scripts/` (not `test/`) and
+  fails when a fragment of 20+ tokens and 3+ lines appears three or more times, including copies that
+  differ only in names. Repeated import blocks do not count. It catches copied code, not the same
+  logic written differently.
 - American English everywhere: code, UI text, docs and commit messages.
