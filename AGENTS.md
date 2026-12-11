@@ -2,6 +2,18 @@
 
 Rules for anyone changing this repository, person or coding agent.
 
+## Further reading
+
+Read these after this file, as the task needs them:
+
+- `docs/architecture.md`: modules, runtime flows, state and rendering. Read before any code change.
+- `docs/pi-integration.md`: every pi API and undocumented pi behavior the hub relies on, and the
+  checklist for upgrading pi. Read before touching anything that talks to pi.
+- `docs/testing-and-tooling.md`: what the tests and checks cover, the manual check, and CI. Read
+  before adding tests or changing the checks.
+
+Keep them accurate: a change that makes a doc wrong updates the doc in the same commit.
+
 ## Checks
 
 Run `npm run check` before every commit. It runs, in order:
@@ -20,6 +32,7 @@ The same command runs on GitHub for every push and pull request.
 - `src/`: one module per concern (hub editor, update check, session text, versions, and so on).
 - `test/`: one test file per module.
 - `scripts/check-comments.ts` and `scripts/check-duplication.ts`: the comment and rule-of-three checks.
+- `docs/`: technical documentation for people and agents working on the code.
 
 Relative imports use the `.ts` extension, so Node can run the files directly and pi's loader can too.
 Pi maps `@earendil-works/*` imports to the running pi, so the copy in `devDependencies` is only for
