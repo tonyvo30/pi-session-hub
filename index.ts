@@ -55,6 +55,8 @@ import {
   type SessionInfo,
 } from "@earendil-works/pi-coding-agent";
 import {
+  replaceControlCharacters,
+  stripTerminalSequences,
   truncateToWidth,
   type EditorTheme,
   type TUI,
@@ -82,7 +84,8 @@ const CHECKING_TEXT = "checking for updates…";
  * interactive-mode onSubmit handlers only — they do NOT appear in
  * dist/core/slash-commands.js, so the drift notice in buildLocalNotices()
  * (which parses that file) cannot see them; those four entries are
- * maintained by hand.
+ * maintained by hand. Last checked against the pi version in
+ * BUILTIN_COMMANDS_LAST_VERIFIED_PI_VERSION.
  */
 const BUILTIN_COMMAND_NAMES = new Set([
   "arminsayshi",
@@ -137,34 +140,35 @@ const NOOP_THEME: HubTheme = {
 // globalThis[symbol], and this lookup has already broken once when the
 // package was renamed (@mariozechner → @earendil-works) — the stale key
 // below is kept on purpose. If the namespace is renamed again the hub
-// silently renders unstyled; the only signal is the console warning below,
-// emitted when the theme is missing on a pi newer than the last-verified
-// version.
+// renders unstyled; buildLocalNotices then shows a hub notice when the theme
+// is missing on a pi newer than the last-verified version. (Hub notices, not
+// console.warn: pi does not capture extension console output, so it would
+// be written straight over the TUI.)
 const THEME_SYMBOL_KEYS = [
   Symbol.for("@earendil-works/pi-coding-agent:theme"),
   Symbol.for("@mariozechner/pi-coding-agent:theme"),
 ];
 const THEME_KEY_LAST_VERIFIED_PI_VERSION = "0.84.2";
-let themeLookupWarned = false;
+/** The pi version whose built-in commands BUILTIN_COMMAND_NAMES mirrors. */
+const BUILTIN_COMMANDS_LAST_VERIFIED_PI_VERSION = "0.84.2";
 
 /**
  * The live interactive theme is shared through globalThis (pi exports it as
  * a proxy reading globalThis[THEME_KEY]); extensions loaded via jiti see the
- * same instance. Fall back to unstyled text if unavailable.
+ * same instance. Returns undefined if unavailable.
  */
-function getLiveTheme(): HubTheme {
+function findLiveTheme(): HubTheme | undefined {
   const globalScope = globalThis as Record<symbol, unknown>;
   for (const key of THEME_SYMBOL_KEYS) {
     const theme = globalScope[key] as HubTheme | undefined;
     if (theme && typeof theme.fg === "function" && typeof theme.bold === "function") return theme;
   }
-  if (!themeLookupWarned && cmpVersions(VERSION, THEME_KEY_LAST_VERIFIED_PI_VERSION) > 0) {
-    themeLookupWarned = true;
-    console.warn(
-      `pi hub: live theme not found under the globalThis symbol keys (last verified on pi v${THEME_KEY_LAST_VERIFIED_PI_VERSION}, running v${VERSION}); rendering unstyled — check THEME_SYMBOL_KEYS in hub/index.ts`,
-    );
-  }
-  return NOOP_THEME;
+  return undefined;
+}
+
+/** The live interactive theme, or unstyled text if it is unavailable. */
+function getLiveTheme(): HubTheme {
+  return findLiveTheme() ?? NOOP_THEME;
 }
 
 // ---------------------------------------------------------------------------
@@ -204,6 +208,21 @@ function isSafeNpmSpec(spec: string): boolean {
   return NPM_PACKAGE_SPEC_PATTERN.test(spec);
 }
 
+/**
+ * Split a (validated) npm spec into its package name and optional dist-tag:
+ * `pkg@beta` → { packageName: "pkg", distTag: "beta" }. A scoped name's
+ * leading `@scope/` is not a tag: only an `@` after the first character
+ * starts one.
+ */
+function splitNpmSpec(spec: string): { packageName: string; distTag?: string } {
+  const tagSeparatorIndex = spec.indexOf("@", 1);
+  if (tagSeparatorIndex === -1) return { packageName: spec };
+  return {
+    packageName: spec.slice(0, tagSeparatorIndex),
+    distTag: spec.slice(tagSeparatorIndex + 1),
+  };
+}
+
 function installedPackageVersion(name: string): string | undefined {
   const packageJson = readJsonSafe(
     join(getAgentDir(), "npm", "node_modules", name, "package.json"),
@@ -217,23 +236,51 @@ function installedPackageVersion(name: string): string | undefined {
   return typeof version === "string" ? version : undefined;
 }
 
-/** Loose semver compare: returns >0 if a > b, <0 if a < b, 0 if equal. */
-function cmpVersions(a: string, b: string): number {
-  const pa = a.replace(/^v/, "").split("-");
-  const pb = b.replace(/^v/, "").split("-");
-  const na = pa[0].split(".").map((x) => parseInt(x, 10) || 0);
-  const nb = pb[0].split(".").map((x) => parseInt(x, 10) || 0);
-  for (let i = 0; i < 3; i++) {
-    const x = na[i] ?? 0;
-    const y = nb[i] ?? 0;
-    if (x !== y) return x - y;
+/** Split "v1.2.3-rc.1+build" into its numeric core and prerelease parts. */
+function parseVersion(version: string): { core: number[]; prerelease?: string } {
+  const withoutBuild = version.trim().replace(/^v/, "").split("+", 1)[0];
+  // Only the first "-" starts the prerelease: "1.0.0-beta-2" → "beta-2".
+  const prereleaseSeparatorIndex = withoutBuild.indexOf("-");
+  const coreText =
+    prereleaseSeparatorIndex === -1 ? withoutBuild : withoutBuild.slice(0, prereleaseSeparatorIndex);
+  const prerelease =
+    prereleaseSeparatorIndex === -1 ? undefined : withoutBuild.slice(prereleaseSeparatorIndex + 1);
+  const core = coreText.split(".").map((part) => parseInt(part, 10) || 0);
+  return { core, prerelease: prerelease || undefined };
+}
+
+/** Semver §11 precedence of two prerelease strings ("rc.2" < "rc.10"). */
+function comparePrereleases(a: string, b: string): number {
+  const identifiersA = a.split(".");
+  const identifiersB = b.split(".");
+  const sharedLength = Math.min(identifiersA.length, identifiersB.length);
+  for (let index = 0; index < sharedLength; index++) {
+    const identifierA = identifiersA[index];
+    const identifierB = identifiersB[index];
+    if (identifierA === identifierB) continue;
+    const aIsNumeric = /^\d+$/.test(identifierA);
+    const bIsNumeric = /^\d+$/.test(identifierB);
+    if (aIsNumeric && bIsNumeric) return Number(identifierA) - Number(identifierB);
+    if (aIsNumeric) return -1; // numeric identifiers sort before alphanumeric ones
+    if (bIsNumeric) return 1;
+    return identifierA < identifierB ? -1 : 1;
   }
-  const preA = pa[1];
-  const preB = pb[1];
-  if (preA === preB) return 0;
-  if (!preA) return 1; // release > prerelease
-  if (!preB) return -1;
-  return preA < preB ? -1 : 1;
+  // Equal so far: the one with more identifiers is newer ("rc" < "rc.1").
+  return identifiersA.length - identifiersB.length;
+}
+
+/** Loose semver compare: returns >0 if a > b, <0 if a < b, 0 if equal. */
+function compareVersions(a: string, b: string): number {
+  const versionA = parseVersion(a);
+  const versionB = parseVersion(b);
+  for (let index = 0; index < 3; index++) {
+    const coreDifference = (versionA.core[index] ?? 0) - (versionB.core[index] ?? 0);
+    if (coreDifference !== 0) return coreDifference;
+  }
+  if (versionA.prerelease === versionB.prerelease) return 0;
+  if (!versionA.prerelease) return 1; // release > prerelease
+  if (!versionB.prerelease) return -1;
+  return comparePrereleases(versionA.prerelease, versionB.prerelease);
 }
 
 function relativeTimeLabel(date: Date): string {
@@ -264,26 +311,28 @@ function oneLine(text: string, maxWidth: number): string {
 }
 
 /**
- * Strip ANSI escape sequences and control characters. Session names are
- * settable via /name and agent-influenceable, and the hub renders them into
- * the terminal; truncateToWidth is ANSI-aware but PRESERVES escapes, so a
- * crafted name could inject terminal control sequences without this.
+ * Strip terminal escape sequences (ANSI, OSC, APC) and replace C0/C1 control
+ * characters with spaces. Session names (settable via /name and
+ * agent-influenceable) and first-message previews (often pasted terminal
+ * output) are rendered into the terminal; truncateToWidth is ANSI-aware but
+ * PRESERVES escapes, so without this they could inject control sequences.
  */
-function sanitizeSessionName(name: string): string {
-  return name
-    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, "") // OSC (title/clipboard) sequences
-    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "") // CSI escape sequences
-    .replace(/[\x00-\x1f\x7f]/g, " "); // leftover control characters (any stray ESC → space)
+function stripTerminalControlText(text: string): string {
+  return replaceControlCharacters(stripTerminalSequences(text));
+}
+
+/** Terminal-safe single-line preview of session-derived text. */
+function sessionTextPreview(text: string, maxWidth: number): string {
+  return oneLine(stripTerminalControlText(text), maxWidth);
 }
 
 function sessionLabel(session: SessionInfo): string {
-  // Sanitize like the firstMessage preview (plus escape stripping): a raw
-  // name with newlines corrupts the TUI layout, with escapes it injects
-  // terminal control sequences.
+  // Both sources are sanitized: a raw value with newlines corrupts the TUI
+  // layout, and one with escapes injects terminal control sequences.
   const name = session.name?.trim();
-  if (name) return oneLine(sanitizeSessionName(name), 42);
+  if (name) return sessionTextPreview(name, 42);
   const firstMessage = session.firstMessage.trim();
-  if (firstMessage && firstMessage !== "(no messages)") return oneLine(firstMessage, 42);
+  if (firstMessage && firstMessage !== "(no messages)") return sessionTextPreview(firstMessage, 42);
   return `#${session.id.slice(0, 8)}`;
 }
 
@@ -315,7 +364,7 @@ function changelogSummary(): { lastSeen?: string; newCount: number } {
     let count = 0;
     for (const line of readFileSync(file, "utf8").split("\n")) {
       const match = line.match(/^##\s+\[?(\d+\.\d+\.\d+)\]?/);
-      if (match && cmpVersions(match[1], lastSeen) > 0 && cmpVersions(match[1], VERSION) <= 0) count++;
+      if (match && compareVersions(match[1], lastSeen) > 0 && compareVersions(match[1], VERSION) <= 0) count++;
     }
     return { lastSeen, newCount: count };
   } catch {
@@ -385,14 +434,20 @@ function buildLocalNotices(ctx: ExtensionContext): Notice[] {
         text: `new pi built-in command(s) /${missing.join(", /")} missing from BUILTIN_COMMAND_NAMES — update hub/index.ts (until then they start new sessions)`,
       });
     }
-  } else if (cmpVersions(VERSION, "0.84.2") > 0) {
-    // On a pi NEWER than the one the mirror reflects (0.84.2), a failure to
-    // parse the installed list must not vanish silently — the drift guard
-    // exists precisely to fail visibly.
-    console.warn(
-      "[hub] could not parse the installed pi's built-in slash-command list — " +
-        "the built-in mirror in hub/index.ts may be stale",
-    );
+  } else if (compareVersions(VERSION, BUILTIN_COMMANDS_LAST_VERIFIED_PI_VERSION) > 0) {
+    // On a pi NEWER than the one the mirror reflects, a failure to parse the
+    // installed list must not vanish silently — the drift guard exists
+    // precisely to fail visibly.
+    notices.push({
+      color: "warning",
+      text: "could not parse the installed pi's built-in slash-command list — the built-in mirror in hub/index.ts may be stale",
+    });
+  }
+  if (!findLiveTheme() && compareVersions(VERSION, THEME_KEY_LAST_VERIFIED_PI_VERSION) > 0) {
+    notices.push({
+      color: "warning",
+      text: `live theme not found under the globalThis symbol keys (last verified on pi v${THEME_KEY_LAST_VERIFIED_PI_VERSION}, running v${VERSION}); rendering unstyled — check THEME_SYMBOL_KEYS in hub/index.ts`,
+    });
   }
   return notices;
 }
@@ -406,9 +461,13 @@ interface UpdateCache {
   latest: Record<string, string>;
 }
 
+/**
+ * `latest` maps each spec to the newest version on its channel: the
+ * `latest` dist-tag for a plain name, the named dist-tag for `pkg@tag`.
+ */
 function applyLatest(notices: Notice[], latest: Record<string, string>): void {
   const piLatest = latest[PI_PACKAGE];
-  if (piLatest && cmpVersions(piLatest, VERSION) > 0) {
+  if (piLatest && compareVersions(piLatest, VERSION) > 0) {
     notices.push({
       color: "warning",
       text: `pi update available: v${piLatest} — run "pi update self"`,
@@ -419,13 +478,11 @@ function applyLatest(notices: Notice[], latest: Record<string, string>): void {
     const name = packageSpec.slice("npm:".length);
     if (!isSafeNpmSpec(name)) continue; // also guards the path join in installedPackageVersion
     const remote = latest[name];
-    // The spec may carry a dist-tag (`pkg@beta`) — strip the trailing @tag
-    // before the local lookup or the node_modules path is bogus and the
-    // notice is silently skipped forever. (npm names contain no "/", so the
-    // tag is the trailing @segment.)
-    const localPackageName = name.replace(/@[^@/]+$/, "");
-    const local = installedPackageVersion(localPackageName);
-    if (remote && local && cmpVersions(remote, local) > 0) {
+    // The spec may carry a dist-tag (`pkg@beta`) — look up the bare package
+    // name, or the node_modules path is bogus and the notice is silently
+    // skipped forever.
+    const local = installedPackageVersion(splitNpmSpec(name).packageName);
+    if (remote && local && compareVersions(remote, local) > 0) {
       notices.push({ color: "dim", text: `${name}: ${local} → ${remote} — run "pi update"` });
     }
   }
@@ -456,16 +513,19 @@ async function refreshUpdateNotices(
       }
     } else {
       const cacheFile = join(getAgentDir(), CACHE_FILE_NAME);
-      let cache: UpdateCache | undefined = undefined;
-      try {
-        cache = readJsonSafe(cacheFile) as UpdateCache | undefined;
-      } catch {
-        cache = undefined;
-      }
-      if (cache?.checkedAt && Date.now() - cache.checkedAt < CACHE_TTL_MS && cache.latest) {
-        applyLatest(notices, cache.latest);
-        return;
-      }
+      const cache = readJsonSafe(cacheFile) as Partial<UpdateCache> | undefined;
+      const cacheCheckedAt = cache?.checkedAt;
+      const cacheIsFresh =
+        typeof cacheCheckedAt === "number" &&
+        Number.isFinite(cacheCheckedAt) &&
+        Date.now() - cacheCheckedAt < CACHE_TTL_MS &&
+        !!cache?.latest &&
+        typeof cache.latest === "object";
+      // Versions still valid from a fresh cache. Only specs missing from it
+      // are fetched: packages added to settings.json since the last check,
+      // and ones whose lookup failed last time — otherwise those would get
+      // no update notice until the whole cache expired.
+      const cachedLatest: Record<string, string> = cacheIsFresh ? { ...cache!.latest } : {};
       const specs = [
         PI_PACKAGE,
         ...configuredPackages()
@@ -473,35 +533,48 @@ async function refreshUpdateNotices(
           .map((packageSpec) => packageSpec.slice("npm:".length))
           .filter(isSafeNpmSpec), // reject specs that could break out of the command line
       ];
+      const specsToFetch = specs.filter((spec) => !Object.hasOwn(cachedLatest, spec));
       // One npm view per package: npm's multi-spec positional form is
       // unreliable (returns only the first package's value).
       // pi's exec() spawns with shell:false, so on Windows npm must go
       // through cmd.exe (npm is a .cmd shim; spawning it directly throws EINVAL).
       // cmd.exe re-parses the whole command line, which is why every spec is
       // validated with isSafeNpmSpec above before it is ever interpolated.
-      const latestVersions: Record<string, string> = {};
-      for (const spec of specs) {
+      const fetchedVersions: Record<string, string> = {};
+      for (const spec of specsToFetch) {
         if (isFinished()) break; // hub was dismissed — stop the update checks
         try {
-          const viewArgs = ["view", spec, "dist-tags.latest", "--json"];
+          // A `pkg@tag` spec follows its own dist-tag, not `latest`.
+          const { packageName, distTag } = splitNpmSpec(spec);
+          const viewArgs = ["view", packageName, `dist-tags.${distTag ?? "latest"}`, "--json"];
+          // (tag names are limited to [a-z0-9-] by isSafeNpmSpec)
           const result =
             process.platform === "win32"
               ? await pi.exec("cmd.exe", ["/d", "/s", "/c", "npm", ...viewArgs], { timeout: 8000 })
               : await pi.exec("npm", viewArgs, { timeout: 8000 });
           if (result.code !== 0) continue;
           const versionValue: unknown = JSON.parse(result.stdout.trim());
-          if (typeof versionValue === "string") latestVersions[spec] = versionValue;
-          else if (versionValue && typeof versionValue === "object" && typeof (versionValue as { latest?: string }).latest === "string")
-            latestVersions[spec] = (versionValue as { latest: string }).latest;
+          const tagName = distTag ?? "latest";
+          if (typeof versionValue === "string") fetchedVersions[spec] = versionValue;
+          else if (versionValue && typeof versionValue === "object") {
+            // Some npm versions return the whole dist-tags object.
+            const taggedVersion = (versionValue as Record<string, unknown>)[tagName];
+            if (typeof taggedVersion === "string") fetchedVersions[spec] = taggedVersion;
+          }
         } catch {
           // skip this package (offline, unknown name, bad response)
         }
       }
-      if (Object.keys(latestVersions).length === 0) throw new Error("no npm view responses");
-      try {
-        writeFileSync(cacheFile, JSON.stringify({ checkedAt: Date.now(), latest: latestVersions }, null, 2));
-      } catch {
-        // cache write is best-effort
+      const latestVersions = { ...cachedLatest, ...fetchedVersions };
+      if (Object.keys(fetchedVersions).length > 0) {
+        try {
+          // Merging into a fresh cache keeps its checkedAt, so the TTL still
+          // governs when every package is re-checked.
+          const checkedAt = cacheIsFresh ? cacheCheckedAt : Date.now();
+          writeFileSync(cacheFile, JSON.stringify({ checkedAt, latest: latestVersions }, null, 2));
+        } catch {
+          // cache write is best-effort
+        }
       }
       applyLatest(notices, latestVersions);
     }
@@ -519,12 +592,12 @@ async function refreshUpdateNotices(
 // ---------------------------------------------------------------------------
 
 function safeNotify(
-  ctx: { hasUI: boolean; ui: { notify: (msg: string, type?: "info" | "warning" | "error") => void } },
-  msg: string,
+  ctx: { hasUI: boolean; ui: { notify: (message: string, type?: "info" | "warning" | "error") => void } },
+  message: string,
   type: "info" | "warning" | "error" = "error",
 ): void {
   try {
-    if (ctx.hasUI) ctx.ui.notify(msg, type);
+    if (ctx.hasUI) ctx.ui.notify(message, type);
   } catch {
     // extension instance may already be torn down (e.g. after a session switch)
   }
@@ -578,10 +651,10 @@ async function switchToSessionById(ctx: ExtensionCommandContext, id: string): Pr
   }
   if (ctx.hasUI) {
     ctx.ui.notify(
-      // Session names are agent-influenceable (see sanitizeSessionName) —
+      // Session names are agent-influenceable (see stripTerminalControlText) —
       // this notify is the second terminal sink for the raw name.
       `Switching to ${target.name
-        ? `"${oneLine(sanitizeSessionName(target.name), 42)}"`
+        ? `"${sessionTextPreview(target.name, 42)}"`
         : `session ${target.id.slice(0, 8)}…`}`,
       "info",
     );
@@ -657,10 +730,10 @@ class HubEditor extends CustomEditor {
     return this.restored;
   }
 
-  private appendDebugEvent(msg: Record<string, unknown>): void {
+  private appendDebugEvent(event: Record<string, unknown>): void {
     if (!process.env.PI_HUB_DEBUG) return;
     try {
-      appendFileSync(process.env.PI_HUB_DEBUG, JSON.stringify({ t: Date.now(), ...msg }) + "\n");
+      appendFileSync(process.env.PI_HUB_DEBUG, JSON.stringify({ time: Date.now(), ...event }) + "\n");
     } catch {
       /* ignore */
     }
@@ -690,7 +763,7 @@ class HubEditor extends CustomEditor {
   }
 
   override handleInput(data: string): void {
-    this.appendDebugEvent({ ev: "input", data });
+    this.appendDebugEvent({ event: "input", data });
     if (this.keybindingManager.matches(data, "tui.input.submit")) {
       // Autocomplete open: let the editor accept the suggestion (slash
       // completions fall through to submit via the real onSubmit).
@@ -734,8 +807,8 @@ class HubEditor extends CustomEditor {
     if (count === 0) return;
     this.selectedIndex = Math.min(count - 1, Math.max(0, this.selectedIndex + delta));
     this.appendDebugEvent({
-      ev: "selection",
-      i: this.selectedIndex,
+      event: "selection",
+      selectedIndex: this.selectedIndex,
       id: this.options.sessions[this.selectedIndex]?.id,
     });
     this.tui.requestRender();
@@ -869,15 +942,28 @@ class HubEditor extends CustomEditor {
   }
 
   override render(width: number): string[] {
+    // pi-tui stops the whole TUI when a rendered line is wider than the
+    // terminal, so every hub-drawn line is clamped to `width` here; the
+    // per-part budgets below only decide which part gets shortened first.
+    const clampToWidth = (line: string): string => truncateToWidth(line, width);
+    const editorLines = super.render(width);
+    const footerLine = clampToWidth(
+      this.hubTheme.fg("dim", "↑↓ select · enter open · /cmd run command · !bash · text new session · esc back"),
+    );
+    return [...this.renderHubLines(width).map(clampToWidth), ...editorLines, footerLine];
+  }
+
+  /** The title, notices and session list drawn above the editor (not yet width-clamped). */
+  private renderHubLines(width: number): string[] {
     const theme = this.hubTheme;
     const lines: string[] = [];
     const titleExtra = truncateToWidth(
       `v${VERSION} · ${shortPath(this.options.cwd)}`,
-      Math.max(10, width - 12),
+      Math.max(1, width - "pi hub ".length),
     );
     lines.push(`${theme.fg("accent", theme.bold("pi hub"))} ${theme.fg("dim", titleExtra)}`);
     for (const notice of this.options.notices) {
-      lines.push(theme.fg(notice.color, `  ${truncateToWidth(notice.text, Math.max(4, width - 2))}`));
+      lines.push(theme.fg(notice.color, `  ${truncateToWidth(notice.text, Math.max(1, width - 2))}`));
     }
     lines.push("");
     const sessions = this.options.sessions;
@@ -902,9 +988,9 @@ class HubEditor extends CustomEditor {
         // NB: the raw description is pure ASCII; if it ever embeds
         // session-derived text, compute its visible width instead of
         // using .length for the allocation below.
-        const description = truncateToWidth(` ${sessionDescription(session)}`, Math.max(10, width - 16));
+        const description = truncateToWidth(` ${sessionDescription(session)}`, Math.max(0, width - 16));
         const marker = i === this.selectedIndex ? "→" : " ";
-        const label = truncateToWidth(sessionLabel(session), Math.max(8, width - description.length - 2));
+        const label = truncateToWidth(sessionLabel(session), Math.max(1, width - description.length - 2));
         lines.push(
           `${theme.fg(i === this.selectedIndex ? "accent" : "text", `${marker} ${label}`)}${theme.fg("dim", description)}`,
         );
@@ -915,14 +1001,6 @@ class HubEditor extends CustomEditor {
     } else {
       lines.push(theme.fg("muted", "no saved sessions for this directory yet"));
     }
-    // The real editor input box (with pi's usual border/autocomplete).
-    lines.push(...super.render(width));
-    lines.push(
-      theme.fg(
-        "dim",
-        truncateToWidth("↑↓ select · enter open · /cmd run command · !bash · text new session · esc back", width),
-      ),
-    );
     return lines;
   }
 }
@@ -1030,9 +1108,10 @@ export default function (pi: ExtensionAPI) {
         ctx.abort();
         await ctx.waitForIdle();
       }
-      if (ctx.hasUI) ctx.ui.notify("Back to the hub — new session started", "info");
-      const parentSession = sessionManager.getSessionFile();
       const enabled = hubEnabled();
+      if (ctx.hasUI)
+        ctx.ui.notify(enabled ? "Back to the hub — new session started" : "New session started", "info");
+      const parentSession = sessionManager.getSessionFile();
       const result = await ctx.newSession({
         parentSession,
         withSession: enabled
@@ -1053,10 +1132,10 @@ export default function (pi: ExtensionAPI) {
           : undefined,
       });
       if (result.cancelled) {
-        // The switch was cancelled, so the "new session started" notify above
+        // The switch was canceled, so the "new session started" notify above
         // was premature — correct it. Best-effort: the old ctx may already be
         // stale (safeNotify swallows that case).
-        safeNotify(ctx, "Hub switch cancelled — still in the current session", "info");
+        safeNotify(ctx, "Session switch canceled — still in the current session", "info");
       }
       // Do not use ctx after newSession — the old extension instance is torn down.
     },
