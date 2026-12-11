@@ -15,7 +15,13 @@ It opens:
 In the hub:
 
 - ↑↓ select a session and enter opens it. The list shows each session's name (or first message), when
-  it last changed and its message count, most recent first.
+  it last changed and its message count, most recent first. Page up/down and home/end move further.
+  Below the list, a preview shows the selected session's last message and reply.
+- Typing filters the list by name, first message or id. ↓ picks a match, and enter then opens it;
+  without a pick, enter starts a new session with the text.
+- Tab (with the input empty) opens pi's own session picker on all folders, where you can search and
+  delete sessions; tab there switches back to this folder, and esc returns to the hub.
+- ctrl+r renames the selected session.
 - Slash commands (built-in, extension, prompt templates, skills) run as if typed in the normal editor,
   with the usual autocomplete. `!command` runs as bash.
 - Any other text starts a new session and sends the text as its first prompt. In an already-empty
@@ -40,7 +46,7 @@ set.
   A built-in added in a newer pi is treated as prompt text until the copy is updated; the hub shows a
   notice when it detects one.
 - `pi -c`, `pi -r`, `--session` and `--fork` load a session with messages, so the hub is skipped.
-- Only sessions stored for the exact current directory are listed.
+- Only sessions stored for the exact current directory are listed; use `/resume` for the others.
 
 ## Install
 

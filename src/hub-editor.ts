@@ -7,20 +7,48 @@ import {
   type SessionInfo,
   VERSION,
 } from "@earendil-works/pi-coding-agent";
-import { type EditorTheme, type TUI, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import {
+  type Component,
+  type EditorTheme,
+  type TUI,
+  truncateToWidth,
+  visibleWidth,
+} from "@earendil-works/pi-tui";
 import { describeError } from "./errors.ts";
 import type { Notice } from "./notices.ts";
-import { sessionDescription, sessionLabel, shortenHomePath } from "./session-text.ts";
+import {
+  readSessionPreview,
+  type SessionPreview,
+  SessionPreviewCache,
+  type SessionPreviewReader,
+} from "./session-preview.ts";
+import {
+  filterFromEditorText,
+  sessionDescription,
+  sessionLabel,
+  sessionMatchesFilter,
+  sessionTextPreview,
+  shortenHomePath,
+} from "./session-text.ts";
 import {
   hasMessagesOrUnreadable,
   listNonEmptySessionsNewestFirst,
+  renameSession,
   safeNotify,
   switchToSessionById,
 } from "./sessions.ts";
 import { getLiveThemeOrUnstyled, type HubTheme } from "./theme.ts";
 
 const SESSION_LIST_REFRESH_INTERVAL_MS = 250;
-const FOOTER_TEXT = "↑↓ select · enter open · /cmd run command · !bash · text new session · esc back";
+const MINIMUM_VISIBLE_SESSIONS = 3;
+const MAXIMUM_VISIBLE_SESSIONS = 8;
+const ROWS_RESERVED_FOR_PI_FOOTER = 4;
+const PREVIEW_LINE_COUNT = 2;
+const PREVIEW_LOAD_DELAY_MS = 120;
+const FILTER_FOOTER_TEXT =
+  "↑↓ pick a match to open it · enter starts a new session with this text · esc back";
+const FILTER_PICKED_FOOTER_TEXT = "enter opens the picked session · keep typing to refine · esc back";
+const RENAME_FOOTER_TEXT = "enter saves the name · esc cancels";
 
 export interface HubEditorOptions {
   context: ExtensionCommandContext;
@@ -30,6 +58,7 @@ export interface HubEditorOptions {
   notices: Notice[];
   commandNames: Set<string>;
   registeredCommandNames: Set<string>;
+  readSessionPreview?: SessionPreviewReader;
 }
 
 export class HubEditor extends CustomEditor {
@@ -40,6 +69,12 @@ export class HubEditor extends CustomEditor {
   private restored = false;
   private lastSessionListRefreshAt = 0;
   private sessionListRefreshInFlight = false;
+  private lastFilter = "";
+  private matchPicked = false;
+  private lastMaxVisibleSessions = MAXIMUM_VISIBLE_SESSIONS;
+  private previewCache: SessionPreviewCache;
+  private renameTarget: SessionInfo | undefined;
+  private textBeforeRename = "";
 
   constructor(
     tui: TUI,
@@ -51,7 +86,15 @@ export class HubEditor extends CustomEditor {
     this.keybindingManager = keybindings;
     this.options = options;
     this.hubTheme = getLiveThemeOrUnstyled();
-    this.onEscape = () => this.restoreEditor();
+    this.onEscape = () => {
+      if (this.renameTarget) this.finishRename(false);
+      else this.restoreEditor();
+    };
+    this.previewCache = new SessionPreviewCache(
+      options.readSessionPreview ?? readSessionPreview,
+      () => this.tui.requestRender(),
+      PREVIEW_LOAD_DELAY_MS,
+    );
   }
 
   isRestored(): boolean {
@@ -71,6 +114,7 @@ export class HubEditor extends CustomEditor {
     try {
       this.options.context.ui.setEditorComponent(undefined);
       this.restored = true;
+      this.previewCache.dispose();
     } catch {}
   }
 
@@ -82,23 +126,93 @@ export class HubEditor extends CustomEditor {
 
   override handleInput(data: string): void {
     this.appendDebugEvent({ event: "input", data });
-    if (this.keybindingManager.matches(data, "tui.input.submit")) {
+    const keybindings = this.keybindingManager;
+    if (this.renameTarget) {
+      if (keybindings.matches(data, "tui.input.submit") && !this.isShowingAutocomplete()) {
+        this.finishRename(true);
+      } else {
+        super.handleInput(data);
+      }
+      return;
+    }
+    if (keybindings.matches(data, "tui.input.submit")) {
       this.handleSubmitKey(data);
       return;
     }
-    if (this.getText() === "" && !this.isShowingAutocomplete()) {
-      if (this.keybindingManager.matches(data, "tui.select.up")) {
-        this.moveSelection(-1);
-        this.refreshSessionList();
-        return;
-      }
-      if (this.keybindingManager.matches(data, "tui.select.down")) {
-        this.moveSelection(1);
-        this.refreshSessionList();
-        return;
+    if (!this.isShowingAutocomplete() && this.handleHubKey(data)) return;
+    super.handleInput(data);
+    this.resetSelectionWhenFilterChanges();
+  }
+
+  private handleHubKey(data: string): boolean {
+    const keybindings = this.keybindingManager;
+    if (this.getText() === "" && keybindings.matches(data, "tui.input.tab")) {
+      this.openResumePickerForAllFolders(data);
+      return true;
+    }
+    if (keybindings.matches(data, "app.session.rename")) {
+      const isPicked = this.getText() === "" || (this.matchPicked && this.currentFilter() !== "");
+      const selected = isPicked ? this.selectedSession() : undefined;
+      if (!selected) return false;
+      this.startRename(selected);
+      return true;
+    }
+    return this.handleSelectionKey(data);
+  }
+
+  private openResumePickerForAllFolders(tabKeyData: string): void {
+    // pi-api: pi copies its action handlers onto this editor. This one shows pi's picker in place of
+    // the hub; closing the picker shows the hub again, and a session switch removes the hub.
+    const showResumePicker = this.actionHandlers.get("app.session.resume");
+    if (!showResumePicker) {
+      this.submitAsCommand("/resume");
+      return;
+    }
+    const picker = this.captureFocusedComponent(showResumePicker);
+    // pi-api: the picker opens on the current folder and has no option for all folders; tab is its
+    // own scope toggle, so the same key is passed on to it.
+    if (picker && picker !== this) picker.handleInput?.(tabKeyData);
+  }
+
+  private captureFocusedComponent(action: () => void): Component | undefined {
+    const tui = this.tui;
+    const setFocus = tui.setFocus;
+    const hadOwnSetFocus = Object.hasOwn(tui, "setFocus");
+    let focusedComponent: Component | undefined;
+    tui.setFocus = (component) => {
+      focusedComponent = component ?? undefined;
+      setFocus.call(tui, component);
+    };
+    try {
+      action();
+    } finally {
+      if (hadOwnSetFocus) tui.setFocus = setFocus;
+      else Reflect.deleteProperty(tui, "setFocus");
+    }
+    return focusedComponent;
+  }
+
+  private startRename(session: SessionInfo): void {
+    this.renameTarget = session;
+    this.textBeforeRename = this.getText();
+    this.setText(session.name ?? "");
+    this.tui.requestRender();
+  }
+
+  private finishRename(save: boolean): void {
+    const session = this.renameTarget;
+    const name = this.getText().trim();
+    this.renameTarget = undefined;
+    this.setText(this.textBeforeRename);
+    if (save && session && name && name !== session.name) {
+      const renamed = renameSession(this.options.context, this.options.pi, session, name);
+      if (renamed) {
+        this.options.sessions = this.options.sessions.map((listed) =>
+          listed.id === session.id ? { ...listed, name } : listed,
+        );
       }
     }
-    super.handleInput(data);
+    this.tui.requestRender();
   }
 
   private handleSubmitKey(data: string): void {
@@ -107,25 +221,71 @@ export class HubEditor extends CustomEditor {
       return;
     }
     const text = this.getText().trim();
-    if (text === "") {
-      const session = this.options.sessions[this.selectedIndex];
-      if (session) this.openSession(session);
+    const selectedSession = this.selectedSession();
+    if (text === "" || (this.matchPicked && selectedSession && this.currentFilter() !== "")) {
+      if (selectedSession) this.openSession(selectedSession);
       return;
     }
     if (this.isCommand(text)) this.submitAsCommand(text);
     else this.submitAsNewSessionPrompt(text);
   }
 
-  private moveSelection(delta: number): void {
-    const count = this.options.sessions.length;
-    if (count === 0) return;
-    this.selectedIndex = Math.min(count - 1, Math.max(0, this.selectedIndex + delta));
+  private handleSelectionKey(data: string): boolean {
+    const isEditorEmpty = this.getText() === "";
+    const visibleCount = this.visibleSessions().length;
+    if (!isEditorEmpty && (this.currentFilter() === "" || visibleCount === 0)) return false;
+    const keybindings = this.keybindingManager;
+    const pageSize = this.lastMaxVisibleSessions;
+    let targetIndex: number;
+    if (keybindings.matches(data, "tui.select.up")) targetIndex = this.selectedIndex - 1;
+    else if (keybindings.matches(data, "tui.select.down")) targetIndex = this.selectedIndex + 1;
+    else if (keybindings.matches(data, "tui.select.pageUp")) targetIndex = this.selectedIndex - pageSize;
+    else if (keybindings.matches(data, "tui.select.pageDown")) targetIndex = this.selectedIndex + pageSize;
+    else if (isEditorEmpty && keybindings.matches(data, "tui.editor.cursorLineStart")) targetIndex = 0;
+    else if (isEditorEmpty && keybindings.matches(data, "tui.editor.cursorLineEnd"))
+      targetIndex = visibleCount - 1;
+    else return false;
+    if (!isEditorEmpty && !this.matchPicked) {
+      this.matchPicked = true;
+      targetIndex = 0;
+    }
+    this.moveSelectionTo(targetIndex);
+    this.refreshSessionList();
+    return true;
+  }
+
+  private moveSelectionTo(targetIndex: number): void {
+    const sessions = this.visibleSessions();
+    if (sessions.length === 0) return;
+    this.selectedIndex = Math.min(sessions.length - 1, Math.max(0, targetIndex));
     this.appendDebugEvent({
       event: "selection",
       selectedIndex: this.selectedIndex,
-      id: this.options.sessions[this.selectedIndex]?.id,
+      id: sessions[this.selectedIndex]?.id,
     });
     this.tui.requestRender();
+  }
+
+  private currentFilter(): string {
+    return filterFromEditorText(this.renameTarget ? this.textBeforeRename : this.getText());
+  }
+
+  private visibleSessions(): SessionInfo[] {
+    const filter = this.currentFilter();
+    if (filter === "") return this.options.sessions;
+    return this.options.sessions.filter((session) => sessionMatchesFilter(session, filter));
+  }
+
+  private selectedSession(): SessionInfo | undefined {
+    return this.visibleSessions()[this.selectedIndex];
+  }
+
+  private resetSelectionWhenFilterChanges(): void {
+    const filter = this.currentFilter();
+    if (filter === this.lastFilter) return;
+    this.lastFilter = filter;
+    this.selectedIndex = 0;
+    this.matchPicked = false;
   }
 
   private refreshSessionList(): void {
@@ -137,9 +297,9 @@ export class HubEditor extends CustomEditor {
     void (async () => {
       try {
         const sessions = await listNonEmptySessionsNewestFirst(this.options.context.sessionManager);
-        const previousId = this.options.sessions[this.selectedIndex]?.id;
-        const index = previousId ? sessions.findIndex((session) => session.id === previousId) : -1;
+        const previousId = this.selectedSession()?.id;
         this.options.sessions = sessions;
+        const index = this.visibleSessions().findIndex((session) => session.id === previousId);
         this.selectedIndex = Math.max(0, index);
       } catch {
       } finally {
@@ -151,6 +311,7 @@ export class HubEditor extends CustomEditor {
 
   private openSession(session: SessionInfo): void {
     this.restoreEditor();
+    this.clearEditorText();
     switchToSessionById(this.options.context, session.id).catch((error) =>
       safeNotify(this.options.context, `Switch failed: ${describeError(error)}`),
     );
@@ -216,11 +377,70 @@ export class HubEditor extends CustomEditor {
     // pi-api: pi-tui stops the whole TUI when a rendered line is wider than the terminal.
     const clampToWidth = (line: string): string => truncateToWidth(line, width);
     const editorLines = super.render(width);
-    const footerLine = clampToWidth(this.hubTheme.fg("dim", FOOTER_TEXT));
-    return [...this.renderHubLines(width).map(clampToWidth), ...editorLines, footerLine];
+    const footerLine = clampToWidth(this.hubTheme.fg("dim", this.footerText()));
+    const headerLines = this.renderHeaderLines();
+    const listChromeLineCount = 2;
+    const rowsLeftForSessions =
+      this.tui.terminal.rows -
+      ROWS_RESERVED_FOR_PI_FOOTER -
+      headerLines.length -
+      listChromeLineCount -
+      editorLines.length -
+      1;
+    const hasRoomForPreview = rowsLeftForSessions >= MINIMUM_VISIBLE_SESSIONS + PREVIEW_LINE_COUNT;
+    const previewLineCount = hasRoomForPreview && this.options.sessions.length > 0 ? PREVIEW_LINE_COUNT : 0;
+    const maxVisible = Math.max(
+      MINIMUM_VISIBLE_SESSIONS,
+      Math.min(MAXIMUM_VISIBLE_SESSIONS, rowsLeftForSessions - previewLineCount),
+    );
+    this.lastMaxVisibleSessions = maxVisible;
+    const hubLines = [
+      ...headerLines,
+      ...this.renderSessionList(width, maxVisible),
+      ...this.renderPreview(width, previewLineCount),
+    ];
+    return [...hubLines.map(clampToWidth), ...editorLines, footerLine];
   }
 
-  private renderHubLines(width: number): string[] {
+  private renderPreview(width: number, lineCount: number): string[] {
+    if (lineCount === 0) return [];
+    const selected = this.isSelectionShown() ? this.selectedSession() : undefined;
+    const preview: SessionPreview = selected ? (this.previewCache.previewFor(selected) ?? {}) : {};
+    const theme = this.hubTheme;
+    const previewTextWidth = Math.max(1, width - 4);
+    const lines = [
+      preview.lastUserText &&
+        theme.fg("muted", `  › ${sessionTextPreview(preview.lastUserText, previewTextWidth)}`),
+      preview.lastAssistantText &&
+        theme.fg("dim", `  ‹ ${sessionTextPreview(preview.lastAssistantText, previewTextWidth)}`),
+    ];
+    return lines.map((line) => line || "").slice(0, lineCount);
+  }
+
+  private isSelectionShown(): boolean {
+    return this.currentFilter() === "" || this.matchPicked;
+  }
+
+  private keyNames(action: Parameters<KeybindingsManager["getKeys"]>[0]): string {
+    return this.keybindingManager.getKeys(action).join("/");
+  }
+
+  private footerText(): string {
+    if (this.renameTarget) return RENAME_FOOTER_TEXT;
+    if (this.currentFilter() === "") {
+      const hints = ["↑↓ select", "enter open", "type to filter or start a session"];
+      const resumeKey = this.keyNames("tui.input.tab");
+      const renameKey = this.keyNames("app.session.rename");
+      if (resumeKey) hints.push(`${resumeKey} all folders`);
+      if (renameKey) hints.push(`${renameKey} rename`);
+      hints.push("/cmd", "!bash", "esc back");
+      return hints.join(" · ");
+    }
+    if (this.matchPicked) return FILTER_PICKED_FOOTER_TEXT;
+    return FILTER_FOOTER_TEXT;
+  }
+
+  private renderHeaderLines(): string[] {
     const theme = this.hubTheme;
     const title = `v${VERSION} · ${shortenHomePath(this.options.cwd)}`;
     const lines = [`${theme.fg("accent", theme.bold("pi hub"))} ${theme.fg("dim", title)}`];
@@ -228,25 +448,32 @@ export class HubEditor extends CustomEditor {
       lines.push(theme.fg(notice.color, `  ${notice.text}`));
     }
     lines.push("");
-    lines.push(...this.renderSessionList(width));
     return lines;
   }
 
-  private renderSessionList(width: number): string[] {
+  private renderSessionList(width: number, maxVisible: number): string[] {
     const theme = this.hubTheme;
-    const sessions = this.options.sessions;
-    if (sessions.length === 0) return [theme.fg("muted", "no saved sessions for this directory yet")];
-    const plural = sessions.length === 1 ? "" : "s";
-    const lines = [
-      theme.fg("muted", `${sessions.length} session${plural} for this directory — most recent first`),
-    ];
-    const maxVisible = Math.max(3, Math.min(8, (process.stdout.rows || 24) - 14));
+    const allSessionCount = this.options.sessions.length;
+    if (allSessionCount === 0) return [theme.fg("muted", "no saved sessions for this directory yet")];
+    const sessions = this.visibleSessions();
+    const isFiltering = this.currentFilter() !== "";
+    if (isFiltering && sessions.length === 0) {
+      return [theme.fg("muted", "no match here — /resume searches all folders")];
+    }
+    const plural = allSessionCount === 1 ? "" : "s";
+    const headerText = this.renameTarget
+      ? `new name for "${sessionLabel(this.renameTarget)}" — type it below`
+      : isFiltering
+        ? `${sessions.length} of ${allSessionCount} session${plural} match`
+        : `${allSessionCount} session${plural} for this directory — most recent first`;
+    const lines = [theme.fg("muted", headerText)];
+    const showSelection = this.isSelectionShown();
     const start = Math.max(0, Math.min(this.selectedIndex - maxVisible + 1, sessions.length - maxVisible));
     const end = Math.min(sessions.length, start + maxVisible);
     for (let index = start; index < end; index++) {
       const session = sessions[index];
       if (!session) continue;
-      const isSelected = index === this.selectedIndex;
+      const isSelected = showSelection && index === this.selectedIndex;
       const description = truncateToWidth(` ${sessionDescription(session)}`, Math.max(0, width - 16));
       const label = truncateToWidth(
         sessionLabel(session),

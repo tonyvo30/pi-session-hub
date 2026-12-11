@@ -43,14 +43,173 @@ function makeEditor(overrides: Partial<HubEditorOptions> = {}): HubEditor {
   });
 }
 
-test("no rendered line is wider than the terminal", () => {
-  for (const editor of [makeEditor(), makeEditor({ sessions: [] })]) {
+test("no rendered line is wider than the terminal, preview included", async () => {
+  const longPreviewText = "a long preview line with \x1b[31mescapes\x1b[0m and words ".repeat(8);
+  const editorWithPreview = makeEditor({
+    readSessionPreview: async () => ({
+      lastUserText: longPreviewText,
+      lastAssistantText: longPreviewText,
+    }),
+  });
+  editorWithPreview.render(80);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.ok(editorWithPreview.render(80).some((line) => line.startsWith("  › a long preview line")));
+  for (const editor of [editorWithPreview, makeEditor({ sessions: [] })]) {
     for (let width = 5; width <= 120; width++) {
       for (const line of editor.render(width)) {
         assert.ok(visibleWidth(line) <= width, `width ${width}: ${JSON.stringify(line)}`);
       }
     }
   }
+});
+
+test("notices take rows from the session list on a short terminal", () => {
+  const shortTui = { requestRender() {}, terminal: { rows: 24, columns: 80 } } as unknown as TUI;
+  const sessions = Array.from({ length: 12 }, (_, index) => ({
+    id: `session-${index}-0000000000`,
+    name: `session ${index}`,
+    firstMessage: "hi",
+    messageCount: 1,
+    modified: new Date(),
+  })) as SessionInfo[];
+  const countSessionRows = (noticeCount: number): number => {
+    const editor = new HubEditor(shortTui, editorTheme, keybindings, {
+      context: {} as ExtensionCommandContext,
+      pi: {} as ExtensionAPI,
+      cwd: "/project",
+      sessions,
+      notices: Array.from({ length: noticeCount }, () => ({ color: "dim" as const, text: "notice" })),
+      commandNames: new Set(),
+      registeredCommandNames: new Set(),
+    });
+    return editor.render(80).filter((line) => /^[→ ] session \d+/.test(line)).length;
+  };
+  assert.equal(countSessionRows(1), 8);
+  assert.equal(countSessionRows(5), 5);
+  assert.equal(countSessionRows(10), 3);
+});
+
+test("typing filters the list, and a match is picked only with the arrow keys", () => {
+  const keyActions: Record<string, string> = { "\x1b[B": "tui.select.down" };
+  const arrowKeybindings = {
+    matches: (data: string, action: string) => keyActions[data] === action,
+    getKeys: () => [],
+  } as unknown as KeybindingsManager;
+  const sessions = ["alpha", "beta one", "beta two", "gamma"].map((name, index) => ({
+    id: `session-${index}-0000000000`,
+    name,
+    firstMessage: "hi",
+    messageCount: 1,
+    modified: new Date(),
+  })) as SessionInfo[];
+  const editor = new HubEditor(fakeTui, editorTheme, arrowKeybindings, {
+    context: {} as ExtensionCommandContext,
+    pi: {} as ExtensionAPI,
+    cwd: "/project",
+    sessions,
+    notices: [],
+    commandNames: new Set(),
+    registeredCommandNames: new Set(),
+  });
+  const renderedText = (): string => editor.render(100).join("\n");
+
+  for (const character of "beta") editor.handleInput(character);
+  assert.match(renderedText(), /2 of 4 sessions match/);
+  assert.doesNotMatch(renderedText(), /alpha/);
+  assert.doesNotMatch(renderedText(), /→/);
+
+  editor.handleInput("\x1b[B");
+  assert.match(renderedText(), /→ beta one/);
+  assert.match(renderedText(), /enter opens the picked session/);
+  editor.handleInput("\x1b[B");
+  assert.match(renderedText(), /→ beta two/);
+
+  editor.handleInput("x");
+  assert.match(renderedText(), /no match here — \/resume searches all folders/);
+});
+
+test("tab on an empty editor opens pi's session picker on all folders in place of the hub", () => {
+  const keyActions: Record<string, string> = { "\t": "tui.input.tab" };
+  const tabKeybindings = {
+    matches: (data: string, action: string) => keyActions[data] === action,
+    getKeys: () => [],
+  } as unknown as KeybindingsManager;
+  const editor = new HubEditor(fakeTui, editorTheme, tabKeybindings, {
+    context: {} as ExtensionCommandContext,
+    pi: {} as ExtensionAPI,
+    cwd: "/project",
+    sessions: [],
+    notices: [],
+    commandNames: new Set(),
+    registeredCommandNames: new Set(),
+  });
+  const keysReceivedByPicker: string[] = [];
+  const picker = {
+    render: () => [],
+    invalidate() {},
+    handleInput: (data: string) => keysReceivedByPicker.push(data),
+  };
+  let focusedComponent: unknown;
+  const tui = fakeTui as unknown as { setFocus: (component: unknown) => void };
+  tui.setFocus = (component) => {
+    focusedComponent = component;
+  };
+  editor.actionHandlers.set("app.session.resume", () => tui.setFocus(picker));
+  editor.handleInput("\t");
+  assert.equal(focusedComponent, picker);
+  assert.deepEqual(keysReceivedByPicker, ["\t"]);
+  assert.equal(editor.isRestored(), false);
+  tui.setFocus(undefined);
+  assert.equal(focusedComponent, undefined);
+});
+
+test("ctrl+r renames the selected session; esc cancels and keeps the list as it was", () => {
+  const keyActions: Record<string, string> = {
+    "\x12": "app.session.rename",
+    "\r": "tui.input.submit",
+  };
+  const renameKeybindings = {
+    matches: (data: string, action: string) => keyActions[data] === action,
+    getKeys: () => [],
+  } as unknown as KeybindingsManager;
+  const sessions = ["alpha", "beta"].map((name, index) => ({
+    id: `session-${index}-0000000000`,
+    path: `/sessions/${name}.jsonl`,
+    name,
+    firstMessage: "hi",
+    messageCount: 1,
+    modified: new Date(),
+  })) as SessionInfo[];
+  const savedNames: string[] = [];
+  const editor = new HubEditor(fakeTui, editorTheme, renameKeybindings, {
+    context: {
+      hasUI: true,
+      ui: { notify() {} },
+      sessionManager: { getSessionFile: () => "/sessions/alpha.jsonl" },
+    } as unknown as ExtensionCommandContext,
+    pi: { setSessionName: (name: string) => savedNames.push(name) } as unknown as ExtensionAPI,
+    cwd: "/project",
+    sessions,
+    notices: [],
+    commandNames: new Set(),
+    registeredCommandNames: new Set(),
+  });
+  const renderedText = (): string => editor.render(100).join("\n");
+
+  editor.handleInput("\x12");
+  assert.match(renderedText(), /new name for "alpha"/);
+  assert.equal(editor.getText(), "alpha");
+  editor.onEscape?.();
+  assert.equal(editor.getText(), "");
+  assert.equal(editor.isRestored(), false);
+  assert.deepEqual(savedNames, []);
+
+  editor.handleInput("\x12");
+  editor.setText("Renamed");
+  editor.handleInput("\r");
+  assert.deepEqual(savedNames, ["Renamed"]);
+  assert.match(renderedText(), /→ Renamed/);
+  assert.equal(editor.getText(), "");
 });
 
 test("a failed restore can be retried with esc", () => {

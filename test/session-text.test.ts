@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SessionInfo } from "@earendil-works/pi-coding-agent";
 import {
+  filterFromEditorText,
   relativeTimeLabel,
   sessionDescription,
   sessionLabel,
+  sessionMatchesFilter,
   shortenHomePath,
   stripTerminalControlText,
 } from "../src/session-text.ts";
@@ -66,4 +68,20 @@ test("shortens home paths, ignoring case on Windows only", () => {
   assert.equal(shortenHomePath("/home/name", "/home/name", "linux"), "~");
   assert.equal(shortenHomePath("/home/Name/x", "/home/name", "linux"), "/home/Name/x");
   assert.equal(shortenHomePath("/home/namesake", "/home/name", "linux"), "/home/namesake");
+});
+
+test("editor text filters only when it is a single line that is not a command", () => {
+  assert.equal(filterFromEditorText("  Login Bug "), "login bug");
+  assert.equal(filterFromEditorText("/model"), "");
+  assert.equal(filterFromEditorText("!ls"), "");
+  assert.equal(filterFromEditorText("first line\nsecond line"), "");
+  assert.equal(filterFromEditorText(""), "");
+});
+
+test("sessions match a filter by name, first message or id prefix, ignoring case", () => {
+  const session = makeSession({ name: "Auth Refactor", firstMessage: "Fix the LOGIN bug" });
+  assert.ok(sessionMatchesFilter(session, "auth"));
+  assert.ok(sessionMatchesFilter(session, "login"));
+  assert.ok(sessionMatchesFilter(session, "01234567"));
+  assert.ok(!sessionMatchesFilter(session, "billing"));
 });

@@ -3,6 +3,7 @@ import {
   type SessionInfo,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
+import { describeError } from "./errors.ts";
 import { sessionTextPreview } from "./session-text.ts";
 
 const MINIMUM_SESSION_ID_PREFIX_LENGTH = 8;
@@ -55,6 +56,24 @@ export function findSessionByIdOrPrefix(
   if (matches.length === 1) return { target: matches[0] };
   if (matches.length > 1) return { ambiguous: matches };
   return {};
+}
+
+export function renameSession(
+  context: NotifyCapableContext & { sessionManager: { getSessionFile(): string | undefined } },
+  pi: { setSessionName(name: string): void },
+  session: SessionInfo,
+  name: string,
+): boolean {
+  try {
+    // pi-api: the open session's name lives in pi's memory too, so it goes through setSessionName;
+    // other sessions get a session_info entry appended to their file, as pi's /resume picker does.
+    if (session.path === context.sessionManager.getSessionFile()) pi.setSessionName(name);
+    else SessionManager.open(session.path).appendSessionInfo(name);
+    return true;
+  } catch (error) {
+    safeNotify(context, `Rename failed: ${describeError(error)}`);
+    return false;
+  }
 }
 
 export async function switchToSessionById(context: ExtensionCommandContext, id: string): Promise<void> {

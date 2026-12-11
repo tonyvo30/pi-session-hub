@@ -12,18 +12,19 @@ What the automated checks cover, what they do not, and how to check the hub by h
 - One file per module, named `<module>.test.ts`. Tests may repeat setup; the rule of three does not
   apply to them. The comment rules do: test names explain the test.
 
-| File                        | Covers                                                                      |
-| --------------------------- | --------------------------------------------------------------------------- |
-| `versions.test.ts`          | version ordering, including prereleases and build metadata                  |
-| `npm-specs.test.ts`         | spec validation (including injection attempts) and splitting                |
-| `session-text.test.ts`      | escape stripping, labels, descriptions, relative times, home paths          |
-| `sessions.test.ts`          | finding sessions by id or prefix; treating unreadable sessions as non-empty |
-| `update-check.test.ts`      | which update notices appear; parsing `npm view` output                      |
-| `builtin-commands.test.ts`  | parsing pi's command list; the copy matches the pinned pi                   |
-| `notices.test.ts`           | counting new changelog entries                                              |
-| `hub-editor.test.ts`        | no rendered line wider than the terminal; retrying a failed restore         |
-| `check-comments.test.ts`    | the comment checker                                                         |
-| `check-duplication.test.ts` | the duplication check, including real jscpd runs                            |
+| File                        | Covers                                                                     |
+| --------------------------- | -------------------------------------------------------------------------- |
+| `versions.test.ts`          | version ordering, including prereleases and build metadata                 |
+| `npm-specs.test.ts`         | spec validation (including injection attempts) and splitting               |
+| `session-text.test.ts`      | escape stripping, labels, descriptions, relative times, home paths, filter |
+| `session-preview.test.ts`   | finding the last exchange, reading a file's tail, the preview cache        |
+| `sessions.test.ts`          | finding sessions by id or prefix; unreadable sessions; renaming            |
+| `update-check.test.ts`      | which update notices appear; parsing `npm view` output                     |
+| `builtin-commands.test.ts`  | parsing pi's command list; the copy matches the pinned pi                  |
+| `notices.test.ts`           | counting new changelog entries                                             |
+| `hub-editor.test.ts`        | widths with a preview; row budget; filter; tab; rename; restore            |
+| `check-comments.test.ts`    | the comment checker                                                        |
+| `check-duplication.test.ts` | the duplication check, including real jscpd runs                           |
 
 `hub-editor.test.ts` builds a `HubEditor` with fake TUI, editor theme and keybinding objects. Extend
 those fakes rather than reaching for a real terminal.
@@ -40,12 +41,19 @@ editor, autocomplete, the live theme, and real `npm view` calls. Check these by 
 2. Start `pi` in a scratch folder (sessions are stored per directory, so this keeps test sessions
    out of real projects). The hub appears with "no saved sessions for this directory yet".
 3. Type a prompt and press enter: it is sent in the current, empty session (this calls the model).
-4. `/exit`: a new session starts and the hub shows the previous one. ↑↓ moves the selection; enter
-   opens it.
-5. In the hub, `/model` opens the model picker, `!echo hi` runs bash, and esc returns to the normal
+4. `/exit`: a new session starts and the hub shows the previous one. ↑↓ moves the selection, and the
+   preview below the list follows it; enter opens it.
+5. Type part of a session's name: the list narrows and no row is marked. ↓ picks the top match and
+   enter opens it; typing another letter clears the pick, and enter starts a new session instead.
+   Text matching nothing points at `/resume`.
+6. With the input empty, tab opens pi's session picker showing all folders; esc there returns to the
+   hub. ctrl+r on a
+   session asks for a new name; enter saves it, and the row shows it at once; esc cancels.
+7. In the hub, `/model` opens the model picker, `!echo hi` runs bash, and esc returns to the normal
    editor keeping the typed text.
-6. Narrow the terminal to about 30 columns with the hub open: it must keep drawing, not crash.
-7. `pi --no-hub` starts without the hub; `/hub` still opens it.
+8. Narrow the terminal to about 30 columns, then shorten it to about 20 rows, with the hub open: it
+   must keep drawing, the preview disappears first, and the input box stays on screen.
+9. `pi --no-hub` starts without the hub; `/hub` still opens it.
 
 ## Checks
 

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import type { SessionInfo } from "@earendil-works/pi-coding-agent";
-import { findSessionByIdOrPrefix, hasMessagesOrUnreadable } from "../src/sessions.ts";
+import { type SessionInfo, SessionManager } from "@earendil-works/pi-coding-agent";
+import { findSessionByIdOrPrefix, hasMessagesOrUnreadable, renameSession } from "../src/sessions.ts";
 
 const sessions = [
   { id: "aaaaaaaa-1111-0000-0000-000000000000" },
@@ -34,4 +37,59 @@ test("treats an unreadable session as having messages so /exit never quits over 
     },
   };
   assert.equal(hasMessagesOrUnreadable(unreadable), true);
+});
+
+function writeSessionFile(folder: string): string {
+  const path = join(folder, "session.jsonl");
+  const timestamp = new Date().toISOString();
+  const entries = [
+    { type: "session", version: 3, id: "abc", timestamp, cwd: folder },
+    {
+      type: "message",
+      id: "m1",
+      parentId: null,
+      timestamp,
+      message: { role: "user", content: "hi", timestamp: Date.now() },
+    },
+  ];
+  writeFileSync(path, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+  return path;
+}
+
+function fakeContext(currentSessionFile: string | undefined, notices: string[] = []) {
+  return {
+    hasUI: true,
+    ui: { notify: (message: string) => notices.push(message) },
+    sessionManager: { getSessionFile: () => currentSessionFile },
+  };
+}
+
+test("renaming another session appends its new name to that session's file", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "hub-rename-"));
+  const path = writeSessionFile(folder);
+  const pi = { setSessionName: () => assert.fail("only the open session goes through pi") };
+  const renamed = renameSession(fakeContext(undefined), pi, { path } as SessionInfo, "New name");
+  assert.equal(renamed, true);
+  const [listed] = await SessionManager.list(folder, folder);
+  assert.equal(listed?.name, "New name");
+});
+
+test("renaming the open session goes through pi", () => {
+  const names: string[] = [];
+  const pi = { setSessionName: (name: string) => names.push(name) };
+  const session = { path: "/sessions/open.jsonl" } as SessionInfo;
+  assert.equal(renameSession(fakeContext(session.path), pi, session, "Open"), true);
+  assert.deepEqual(names, ["Open"]);
+});
+
+test("a failed rename is reported, not thrown", () => {
+  const notices: string[] = [];
+  const pi = {
+    setSessionName: () => {
+      throw new Error("disk full");
+    },
+  };
+  const session = { path: "/sessions/open.jsonl" } as SessionInfo;
+  assert.equal(renameSession(fakeContext(session.path, notices), pi, session, "x"), false);
+  assert.match(notices[0] ?? "", /Rename failed: disk full/);
 });

@@ -46,6 +46,18 @@ export function sessionLabel(session: SessionInfo): string {
   return `#${session.id.slice(0, 8)}`;
 }
 
+export function filterFromEditorText(text: string): string {
+  if (text.includes("\n")) return "";
+  const trimmed = text.trim();
+  if (trimmed.startsWith("/") || trimmed.startsWith("!")) return "";
+  return trimmed.toLowerCase();
+}
+
+export function sessionMatchesFilter(session: SessionInfo, filter: string): boolean {
+  const searchableTexts = [session.name ?? "", session.firstMessage];
+  return session.id.startsWith(filter) || searchableTexts.some((text) => text.toLowerCase().includes(filter));
+}
+
 export function sessionDescription(session: SessionInfo, now = Date.now()): string {
   const plural = session.messageCount === 1 ? "" : "s";
   return `${relativeTimeLabel(session.modified, now)} · ${session.messageCount} message${plural}`;

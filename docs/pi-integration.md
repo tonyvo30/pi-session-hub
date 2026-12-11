@@ -25,6 +25,8 @@ comments in the code are one-line versions of the items here. Last verified agai
 | `context.ui.setEditorComponent(factory or undefined)`                                     | `show-hub.ts`, `hub-editor.ts` | installs and removes the hub editor                                 |
 | `context.ui.setEditorText`, `context.ui.notify`                                           | `hub-editor.ts`, `sessions.ts` |                                                                     |
 | `context.switchSession(path)`                                                             | `sessions.ts`                  |                                                                     |
+| `pi.setSessionName`, `SessionManager.open(path).appendSessionInfo(name)`                  | `sessions.ts`                  | rename: the open session, or another one                            |
+| `CustomEditor.actionHandlers` (`app.session.resume`)                                      | `hub-editor.ts`                | tab opens pi's picker                                               |
 | `context.newSession({ parentSession, withSession })`                                      | `index.ts`, `hub-editor.ts`    | returns `{ cancelled }`                                             |
 | `context.isIdle`, `abort`, `waitForIdle`, `shutdown`, `mode`, `hasUI`, `isProjectTrusted` | several                        |                                                                     |
 | `context.sessionManager` (`getEntries`, `getCwd`, `getSessionDir`, `getSessionFile`)      | `sessions.ts`, `show-hub.ts`   |                                                                     |
@@ -32,6 +34,8 @@ comments in the code are one-line versions of the items here. Last verified agai
 | `CustomEditor`                                                                            | `hub-editor.ts`                | base class of `HubEditor`                                           |
 | `getAgentDir`, `getPackageDir`, `VERSION`                                                 | several                        |                                                                     |
 | `truncateToWidth`, `visibleWidth`, `stripTerminalSequences`, `replaceControlCharacters`   | pi-tui                         |                                                                     |
+| `tui.terminal.rows`                                                                       | `hub-editor.ts`                | the row budget                                                      |
+| keybinding ids `tui.select.*`, `tui.editor.cursorLineStart`/`End`, `tui.input.submit`     | `hub-editor.ts`                | so users' rebinds apply in the hub                                  |
 
 ## Behavior pi's types do not show
 
@@ -61,6 +65,17 @@ as in the normal editor. Without it, `sendUserMessage` would dispatch only regis
 built-ins or bash would reach the model as a prompt; the hub refuses those instead
 (`canRunWithoutEditorSubmit`).
 
+It also copies the default editor's action handlers into `actionHandlers`, including
+`app.session.resume`, which interactive mode registers even when no key is bound to it. Tab in the hub
+calls it: pi's picker replaces the hub in the editor slot, closing the picker puts the hub back, and
+picking a session runs pi's own resume (project trust, missing folders). The picker always opens on
+the current folder and its scope toggle is private, so the hub wraps `tui.setFocus` for the duration
+of the call to catch the component pi focuses, then passes it the same tab keypress, which is the
+picker's own key for switching to all folders. If pi stops focusing the picker that way, tab opens it
+on the current folder. Before any session switch, pi
+removes extension editors (`resetExtensionUI`), so the hub does not carry over. Without the handler,
+tab falls back to `/resume`, which leaves the hub first.
+
 On restore (`setEditorComponent(undefined)`), interactive mode copies the hub editor's text back into
 the default editor, so esc keeps what was typed.
 
@@ -89,6 +104,29 @@ If any rendered line is wider than the terminal, pi-tui writes a crash log and s
 hub draws goes through `truncateToWidth(line, width)`. The test in `test/hub-editor.test.ts` renders
 at every width from 5 to 120 columns.
 
+### The session file format
+
+The preview reads the last 256 KiB of a session file itself instead of loading it through pi: pi has
+no API for one session's last messages, and `SessionManager.open` reads the whole file. It relies on
+the format pi's own session listing reads: JSON lines, message entries shaped
+`{ type: "message", message: { role, content } }`, and `content` either a string or blocks where
+`{ type: "text", text }` holds the text. Unknown lines are skipped, so a format change only empties
+the preview. Check `buildSessionInfo` and `extractTextContent` in `dist/core/session-manager.js` when
+upgrading.
+
+### Renaming another session
+
+Interactive mode keeps the open session's name in memory, so renaming it goes through
+`pi.setSessionName`. Any other session gets a `session_info` entry appended to its file through
+`SessionManager.open(path).appendSessionInfo(name)`, as pi's `/resume` picker does; this appends one
+line and does not rewrite the file. A session open in another pi process does not see the new name
+until it reloads, which is the same as with pi's picker.
+
+### Session parent links are not forks
+
+`SessionInfo.parentSessionPath` is set by `/exit` and by prompts typed in the hub, not only by
+`/fork`, so nearly every session has a parent. The hub does not show it.
+
 ### Console output goes straight to the terminal
 
 pi does not capture an extension's `console` output, so it would be written over the TUI. Report
@@ -96,15 +134,16 @@ problems as hub notices or with `safeNotify`, never with `console.*`.
 
 ## Files and settings
 
-| Path                                               | Read or written  | Used for                                                               |
-| -------------------------------------------------- | ---------------- | ---------------------------------------------------------------------- |
-| `~/.pi/agent/settings.json`                        | read             | `packages` (update checks, git-package notice), `lastChangelogVersion` |
-| `<pi package>/CHANGELOG.md`                        | read             | counting new changelog entries                                         |
-| `<pi package>/dist/core/slash-commands.js`         | read             | built-in command drift detection                                       |
-| `~/.pi/agent/npm/node_modules/<name>/package.json` | read             | installed version of each npm package                                  |
-| `~/.pi/agent/hub-cache.json`                       | read and written | update check cache: `{ checkedAt, latest: { spec: version } }`         |
-| `PI_OFFLINE`                                       | environment      | use only the cache                                                     |
-| `PI_HUB_DEBUG`                                     | environment      | path of a JSON-lines log of input and selection events                 |
+| Path                                               | Read or written       | Used for                                                               |
+| -------------------------------------------------- | --------------------- | ---------------------------------------------------------------------- |
+| `~/.pi/agent/settings.json`                        | read                  | `packages` (update checks, git-package notice), `lastChangelogVersion` |
+| `<pi package>/CHANGELOG.md`                        | read                  | counting new changelog entries                                         |
+| `<pi package>/dist/core/slash-commands.js`         | read                  | built-in command drift detection                                       |
+| `~/.pi/agent/npm/node_modules/<name>/package.json` | read                  | installed version of each npm package                                  |
+| `~/.pi/agent/hub-cache.json`                       | read and written      | update check cache: `{ checkedAt, latest: { spec: version } }`         |
+| session files (`*.jsonl`) of the listed sessions   | read (tail), appended | the preview; rename appends a `session_info` entry                     |
+| `PI_OFFLINE`                                       | environment           | use only the cache                                                     |
+| `PI_HUB_DEBUG`                                     | environment           | path of a JSON-lines log of input and selection events                 |
 
 ## Windows
 
@@ -120,7 +159,8 @@ problems as hub notices or with `safeNotify`, never with `console.*`.
 2. Run `npm run check`. The test "the mirror covers every built-in" fails if pi added a built-in;
    add it to `BUILTIN_COMMAND_NAMES`. A type error means an API the hub uses changed.
 3. Check the four hand-kept commands still exist (see above), and remove any pi dropped.
-4. Check the theme key: search the new pi's `dist` for `pi-coding-agent:theme`.
+4. Check the theme key: search the new pi's `dist` for `pi-coding-agent:theme`, and the session file
+   format (see above).
 5. Update `BUILTIN_COMMANDS_LAST_VERIFIED_PI_VERSION` and `THEME_KEY_LAST_VERIFIED_PI_VERSION`, and the
    version at the top of this page.
 6. Re-read this page's undocumented items against the new pi's changelog, then do the manual check in
