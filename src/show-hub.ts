@@ -5,7 +5,7 @@ import { buildLocalNotices } from "./notices.ts";
 import { listNonEmptySessionsNewestFirst } from "./sessions.ts";
 import { refreshUpdateNotices } from "./update-check.ts";
 
-function registeredCommandNamesOf(pi: ExtensionAPI): Set<string> {
+function listRegisteredCommandNames(pi: ExtensionAPI): Set<string> {
   try {
     return new Set(pi.getCommands().map((command) => command.name));
   } catch {
@@ -13,17 +13,17 @@ function registeredCommandNamesOf(pi: ExtensionAPI): Set<string> {
   }
 }
 
-export async function showHub(ctx: ExtensionCommandContext, pi: ExtensionAPI): Promise<void> {
-  if (!ctx.hasUI) return;
-  const sessions = await listNonEmptySessionsNewestFirst(ctx.sessionManager);
-  const notices = buildLocalNotices(ctx);
-  const registeredCommandNames = registeredCommandNamesOf(pi);
+export async function showHub(context: ExtensionCommandContext, pi: ExtensionAPI): Promise<void> {
+  if (!context.hasUI) return;
+  const sessions = await listNonEmptySessionsNewestFirst(context.sessionManager);
+  const notices = buildLocalNotices(context);
+  const registeredCommandNames = listRegisteredCommandNames(pi);
   const commandNames = new Set([...BUILTIN_COMMAND_NAMES, ...registeredCommandNames]);
-  ctx.ui.setEditorComponent((tui, editorTheme, keybindings) => {
+  context.ui.setEditorComponent((tui, editorTheme, keybindings) => {
     const editor = new HubEditor(tui, editorTheme, keybindings, {
-      ctx,
+      context,
       pi,
-      cwd: ctx.sessionManager.getCwd(),
+      cwd: context.sessionManager.getCwd(),
       sessions,
       notices,
       commandNames,

@@ -23,7 +23,7 @@ const SESSION_LIST_REFRESH_INTERVAL_MS = 250;
 const FOOTER_TEXT = "↑↓ select · enter open · /cmd run command · !bash · text new session · esc back";
 
 export interface HubEditorOptions {
-  ctx: ExtensionCommandContext;
+  context: ExtensionCommandContext;
   pi: ExtensionAPI;
   cwd: string;
   sessions: SessionInfo[];
@@ -69,7 +69,7 @@ export class HubEditor extends CustomEditor {
   private restoreEditor(): void {
     if (this.restored) return;
     try {
-      this.options.ctx.ui.setEditorComponent(undefined);
+      this.options.context.ui.setEditorComponent(undefined);
       this.restored = true;
     } catch {}
   }
@@ -77,7 +77,7 @@ export class HubEditor extends CustomEditor {
   private isCommand(text: string): boolean {
     if (text.startsWith("!")) return true;
     if (!text.startsWith("/")) return false;
-    return this.options.commandNames.has(commandNameOf(text));
+    return this.options.commandNames.has(extractCommandName(text));
   }
 
   override handleInput(data: string): void {
@@ -136,7 +136,7 @@ export class HubEditor extends CustomEditor {
     this.sessionListRefreshInFlight = true;
     void (async () => {
       try {
-        const sessions = await listNonEmptySessionsNewestFirst(this.options.ctx.sessionManager);
+        const sessions = await listNonEmptySessionsNewestFirst(this.options.context.sessionManager);
         const previousId = this.options.sessions[this.selectedIndex]?.id;
         const index = previousId ? sessions.findIndex((session) => session.id === previousId) : -1;
         this.options.sessions = sessions;
@@ -151,14 +151,14 @@ export class HubEditor extends CustomEditor {
 
   private openSession(session: SessionInfo): void {
     this.restoreEditor();
-    switchToSessionById(this.options.ctx, session.id).catch((error) =>
-      safeNotify(this.options.ctx, `Switch failed: ${describeError(error)}`),
+    switchToSessionById(this.options.context, session.id).catch((error) =>
+      safeNotify(this.options.context, `Switch failed: ${describeError(error)}`),
     );
   }
 
   private clearEditorText(): void {
     try {
-      this.options.ctx.ui.setEditorText("");
+      this.options.context.ui.setEditorText("");
     } catch {}
   }
 
@@ -176,11 +176,11 @@ export class HubEditor extends CustomEditor {
   private canRunWithoutEditorSubmit(text: string): boolean {
     // pi-api: without the editor's onSubmit, sendUserMessage dispatches only registered
     // commands; built-ins and bash would reach the model as a prompt.
-    const commandName = commandNameOf(text);
+    const commandName = extractCommandName(text);
     if (text.startsWith("/") && this.options.registeredCommandNames.has(commandName)) return true;
     const label = text.startsWith("/") ? `/${commandName}` : "bash text (!…)";
     safeNotify(
-      this.options.ctx,
+      this.options.context,
       `${label} needs the normal editor to run — press esc and type it there`,
       "warning",
     );
@@ -190,23 +190,26 @@ export class HubEditor extends CustomEditor {
   private submitAsNewSessionPrompt(text: string): void {
     this.restoreEditor();
     this.clearEditorText();
-    const ctx = this.options.ctx;
-    if (!hasMessagesOrUnreadable(ctx.sessionManager)) {
+    const context = this.options.context;
+    if (!hasMessagesOrUnreadable(context.sessionManager)) {
       this.options.pi.sendUserMessage(text, { expandPromptTemplates: true });
       return;
     }
-    ctx
+    context
       .newSession({
-        parentSession: ctx.sessionManager.getSessionFile(),
-        withSession: async (newCtx) => {
-          newCtx
+        parentSession: context.sessionManager.getSessionFile(),
+        withSession: async (newSessionContext) => {
+          newSessionContext
             .sendUserMessage(text, { expandPromptTemplates: true })
             .catch((error) =>
-              safeNotify(newCtx, `Sending the prompt to the new session failed: ${describeError(error)}`),
+              safeNotify(
+                newSessionContext,
+                `Sending the prompt to the new session failed: ${describeError(error)}`,
+              ),
             );
         },
       })
-      .catch((error) => safeNotify(ctx, `New session failed: ${describeError(error)}`));
+      .catch((error) => safeNotify(context, `New session failed: ${describeError(error)}`));
   }
 
   override render(width: number): string[] {
@@ -261,6 +264,6 @@ export class HubEditor extends CustomEditor {
   }
 }
 
-function commandNameOf(text: string): string {
+function extractCommandName(text: string): string {
   return text.slice(1).split(/\s/, 1)[0] ?? "";
 }

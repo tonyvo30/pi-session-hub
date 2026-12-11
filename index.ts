@@ -7,10 +7,10 @@ import { showHub } from "./src/show-hub.ts";
 // opens by sending this command rather than calling showHub directly.
 const OPEN_HUB_COMMAND = "/hub";
 
-async function waitUntilIdle(ctx: ExtensionCommandContext): Promise<void> {
-  if (ctx.isIdle()) return;
-  ctx.abort();
-  await ctx.waitForIdle();
+async function waitUntilIdle(context: ExtensionCommandContext): Promise<void> {
+  if (context.isIdle()) return;
+  context.abort();
+  await context.waitForIdle();
 }
 
 export default function registerSessionHub(pi: ExtensionAPI): void {
@@ -24,54 +24,57 @@ export default function registerSessionHub(pi: ExtensionAPI): void {
   pi.registerCommand("hub", {
     description:
       "Show the session hub (switch sessions, run commands, start new sessions); /hub <sessionId> opens a session by id or id prefix",
-    handler: async (args, ctx) => {
+    handler: async (args, context) => {
       const id = args.trim();
       if (id) {
-        await switchToSessionById(ctx, id);
+        await switchToSessionById(context, id);
         return;
       }
-      if (ctx.mode !== "tui") {
-        safeNotify(ctx, "The hub needs an interactive TUI session", "warning");
+      if (context.mode !== "tui") {
+        safeNotify(context, "The hub needs an interactive TUI session", "warning");
         return;
       }
-      await waitUntilIdle(ctx);
-      await showHub(ctx, pi).catch((error) => safeNotify(ctx, `Hub failed: ${describeError(error)}`));
+      await waitUntilIdle(context);
+      await showHub(context, pi).catch((error) => safeNotify(context, `Hub failed: ${describeError(error)}`));
     },
   });
 
   pi.registerCommand("exit", {
     description: "Leave the current session and return to the hub (quits pi if the session is empty)",
-    handler: async (_args, ctx) => {
-      if (ctx.mode !== "tui" || !hasMessagesOrUnreadable(ctx.sessionManager)) {
-        ctx.shutdown();
+    handler: async (_args, context) => {
+      if (context.mode !== "tui" || !hasMessagesOrUnreadable(context.sessionManager)) {
+        context.shutdown();
         return;
       }
-      await waitUntilIdle(ctx);
+      await waitUntilIdle(context);
       const enabled = hubEnabled();
-      safeNotify(ctx, enabled ? "Back to the hub — new session started" : "New session started", "info");
-      // pi-api: newSession tears down this extension instance; ctx must not be used after it,
+      safeNotify(context, enabled ? "Back to the hub — new session started" : "New session started", "info");
+      // pi-api: newSession tears down this extension instance; context must not be used after it,
       // except through safeNotify.
-      const result = await ctx.newSession({
-        parentSession: ctx.sessionManager.getSessionFile(),
+      const result = await context.newSession({
+        parentSession: context.sessionManager.getSessionFile(),
         withSession: enabled
-          ? async (newCtx) => {
-              newCtx
+          ? async (newSessionContext) => {
+              newSessionContext
                 .sendUserMessage(OPEN_HUB_COMMAND, { expandPromptTemplates: true })
                 .catch((error) =>
-                  safeNotify(newCtx, `Hub failed to open: ${describeError(error)} — run /hub to retry`),
+                  safeNotify(
+                    newSessionContext,
+                    `Hub failed to open: ${describeError(error)} — run /hub to retry`,
+                  ),
                 );
             }
           : undefined,
       });
       if (result.cancelled) {
-        safeNotify(ctx, "Session switch canceled — still in the current session", "info");
+        safeNotify(context, "Session switch canceled — still in the current session", "info");
       }
     },
   });
 
-  pi.on("session_start", (event, ctx) => {
-    if (event.reason !== "startup" || ctx.mode !== "tui" || !ctx.hasUI || !hubEnabled()) return;
-    if (hasMessagesOrUnreadable(ctx.sessionManager)) return;
+  pi.on("session_start", (event, context) => {
+    if (event.reason !== "startup" || context.mode !== "tui" || !context.hasUI || !hubEnabled()) return;
+    if (hasMessagesOrUnreadable(context.sessionManager)) return;
     pi.sendUserMessage(OPEN_HUB_COMMAND, { expandPromptTemplates: true });
   });
 }

@@ -55,7 +55,7 @@ function installedPackageVersion(packageName: string): string | undefined {
 export function updateNotices(
   latestBySpec: Record<string, string>,
   specs: string[],
-  installedVersionOf: (packageName: string) => string | undefined,
+  lookUpInstalledVersion: (packageName: string) => string | undefined,
   runningPiVersion = VERSION,
 ): Notice[] {
   const notices: Notice[] = [];
@@ -65,7 +65,7 @@ export function updateNotices(
   }
   for (const spec of specs) {
     const remote = latestBySpec[spec];
-    const local = installedVersionOf(splitNpmSpec(spec).packageName);
+    const local = lookUpInstalledVersion(splitNpmSpec(spec).packageName);
     if (remote && local && compareVersions(remote, local) > 0) {
       notices.push({ color: "dim", text: `${spec}: ${local} → ${remote} — run "pi update"` });
     }

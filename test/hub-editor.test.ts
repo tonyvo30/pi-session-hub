@@ -32,7 +32,7 @@ function makeEditor(overrides: Partial<HubEditorOptions> = {}): HubEditor {
     modified: new Date(),
   })) as SessionInfo[];
   return new HubEditor(fakeTui, editorTheme, keybindings, {
-    ctx: {} as ExtensionCommandContext,
+    context: {} as ExtensionCommandContext,
     pi: {} as ExtensionAPI,
     cwd: "C:/Users/someone/projects/a/very/long/path/to/a/project/folder",
     sessions,
@@ -55,7 +55,7 @@ test("no rendered line is wider than the terminal", () => {
 
 test("a failed restore can be retried with esc", () => {
   let attempts = 0;
-  const ctx = {
+  const context = {
     ui: {
       setEditorComponent: () => {
         attempts++;
@@ -63,7 +63,7 @@ test("a failed restore can be retried with esc", () => {
       },
     },
   } as unknown as ExtensionCommandContext;
-  const editor = makeEditor({ ctx });
+  const editor = makeEditor({ context });
   editor.onEscape?.();
   assert.equal(editor.isRestored(), false);
   editor.onEscape?.();

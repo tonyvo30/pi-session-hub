@@ -76,9 +76,9 @@ function themeNotice(): Notice | undefined {
   };
 }
 
-export function buildLocalNotices(ctx: ExtensionContext): Notice[] {
+export function buildLocalNotices(context: ExtensionContext): Notice[] {
   const notices: Notice[] = [versionNotice()];
-  if (!ctx.isProjectTrusted()) {
+  if (!context.isProjectTrusted()) {
     notices.push({ color: "warning", text: "project not trusted — project-local resources are disabled" });
   }
   if (configuredPackages().some((packageSpec) => packageSpec.startsWith("git:"))) {

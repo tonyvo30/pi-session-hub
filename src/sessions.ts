@@ -26,12 +26,12 @@ export function hasMessagesOrUnreadable(sessionManager: { getEntries(): unknown[
 }
 
 export function safeNotify(
-  ctx: NotifyCapableContext,
+  context: NotifyCapableContext,
   message: string,
   type: "info" | "warning" | "error" = "error",
 ): void {
   try {
-    if (ctx.hasUI) ctx.ui.notify(message, type);
+    if (context.hasUI) context.ui.notify(message, type);
   } catch {}
 }
 
@@ -57,8 +57,8 @@ export function findSessionByIdOrPrefix(
   return {};
 }
 
-export async function switchToSessionById(ctx: ExtensionCommandContext, id: string): Promise<void> {
-  const sessionManager = ctx.sessionManager;
+export async function switchToSessionById(context: ExtensionCommandContext, id: string): Promise<void> {
+  const sessionManager = context.sessionManager;
   const sessions = await SessionManager.list(sessionManager.getCwd(), sessionManager.getSessionDir());
   const found = findSessionByIdOrPrefix(sessions, id);
   if (found.ambiguous) {
@@ -66,26 +66,29 @@ export async function switchToSessionById(ctx: ExtensionCommandContext, id: stri
       .slice(0, 5)
       .map((session) => session.id.slice(0, 8))
       .join(", ");
-    safeNotify(ctx, `Ambiguous session id ${id.slice(0, 8)}… (matches: ${previews}…) — use a longer prefix`);
+    safeNotify(
+      context,
+      `Ambiguous session id ${id.slice(0, 8)}… (matches: ${previews}…) — use a longer prefix`,
+    );
     return;
   }
   const target = found.target;
   if (!target) {
     const preview = id.length > 12 ? `${id.slice(0, 12)}…` : id;
     safeNotify(
-      ctx,
+      context,
       `No session found matching id ${preview} — try a longer prefix, or run /hub to browse sessions`,
     );
     return;
   }
-  if (!ctx.isIdle()) {
-    ctx.abort();
-    await ctx.waitForIdle();
+  if (!context.isIdle()) {
+    context.abort();
+    await context.waitForIdle();
   }
   const targetDescription = target.name
     ? `"${sessionTextPreview(target.name)}"`
     : `session ${target.id.slice(0, 8)}…`;
-  safeNotify(ctx, `Switching to ${targetDescription}`, "info");
-  // pi-api: switchSession tears down this extension instance; ctx must not be used after it.
-  await ctx.switchSession(target.path);
+  safeNotify(context, `Switching to ${targetDescription}`, "info");
+  // pi-api: switchSession tears down this extension instance; context must not be used after it.
+  await context.switchSession(target.path);
 }
