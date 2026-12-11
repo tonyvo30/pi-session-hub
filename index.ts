@@ -249,8 +249,8 @@ function relativeTimeLabel(date: Date): string {
 
 function shortPath(path: string): string {
   const home = homedir();
-  // Windows home paths are frequently cased differently (C:\Users\tony vs
-  // c:/users/tony) — compare case-insensitively there or ~-shortening fails.
+  // Windows home paths are frequently cased differently (C:\Users\name vs
+  // c:/users/name) — compare case-insensitively there or ~-shortening fails.
   const homeCompare = process.platform === "win32" ? home.toLowerCase() : home;
   const pathCompare = process.platform === "win32" ? path.toLowerCase() : path;
   if (pathCompare === homeCompare) return "~";
