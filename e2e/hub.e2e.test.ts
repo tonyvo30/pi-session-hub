@@ -78,6 +78,10 @@ test("/exit returns to the hub; arrows move the selection and the preview, enter
     assert.equal(hub.selectedSessionId, secondId);
     await run.terminal.waitForScreen(`‹ ${FAKE_REPLY_PREFIX}second topic`);
     await run.terminal.waitForScreen("› second topic");
+    await run.terminal.waitForScreen(/second topic\s+\d+ (now|\dm)/);
+    for (const sessionFile of sessionFiles(run.sandbox.agentFolder)) {
+      assert.equal(sessionHeader(sessionFile).parentSession, undefined, "/exit records no parent session");
+    }
 
     run.terminal.press("down");
     await run.waitForState((state) => state.selectedSessionId === firstId);
@@ -184,6 +188,46 @@ test("ctrl+r on a picked match renames it and keeps the filter", {
     assert.deepEqual(afterRename.matchingSessionIds, [betaId]);
     await run.terminal.waitForScreen("Beta renamed");
     assert.deepEqual(sessionNamesInFiles(run.sandbox.agentFolder), ["Beta renamed"]);
+  } finally {
+    await run.stop();
+  }
+});
+
+test("a session cloned with /clone is nested under its source", {
+  timeout: SCENARIO_TIMEOUT_MS,
+}, async () => {
+  const run = startHub();
+  try {
+    await createSessionFromHub(run, "source notes");
+    await createSessionFromHub(run, "unrelated notes");
+    const hub = await run.waitForState((state) => state.sessionCount === 2);
+    const sourceId = hub.matchingSessionIds[1];
+    run.terminal.press("down");
+    await run.waitForState((state) => state.selectedSessionId === sourceId);
+    run.terminal.press("enter");
+    await run.waitForState((state) => state.restored);
+    await run.terminal.waitForScreen(`${FAKE_REPLY_PREFIX}source notes`);
+
+    run.terminal.type("/clone");
+    await run.terminal.waitForQuiet();
+    run.terminal.press("enter");
+    await run.terminal.waitForQuiet(500);
+    run.terminal.type("/exit");
+    run.terminal.press("enter");
+    const withFork = await run.waitForState((state) => !state.restored && state.sessionCount === 3);
+
+    const cloneId = withFork.matchingSessionIds.find((id) => !hub.matchingSessionIds.includes(id));
+    const sourceIndex = withFork.matchingSessionIds.indexOf(sourceId ?? "");
+    assert.equal(
+      withFork.matchingSessionIds[sourceIndex + 1],
+      cloneId,
+      "the clone is listed under its source",
+    );
+    await run.terminal.waitForScreen(/└─ source notes/);
+    const forkHeaders = sessionFiles(run.sandbox.agentFolder)
+      .map(sessionHeader)
+      .filter((header) => header.parentSession !== undefined);
+    assert.equal(forkHeaders.length, 1);
   } finally {
     await run.stop();
   }

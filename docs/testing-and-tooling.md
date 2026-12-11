@@ -13,20 +13,21 @@ hand.
 - One file per module, named `<module>.test.ts`. Tests may repeat setup; the rule of three does not
   apply to them. The comment rules do: test names explain the test.
 
-| File                        | Covers                                                                     |
-| --------------------------- | -------------------------------------------------------------------------- |
-| `versions.test.ts`          | version ordering, including prereleases and build metadata                 |
-| `npm-specs.test.ts`         | spec validation (including injection attempts) and splitting               |
-| `session-text.test.ts`      | escape stripping, labels, descriptions, relative times, home paths, filter |
-| `session-preview.test.ts`   | finding the last exchange, reading a file's tail, the preview cache        |
-| `sessions.test.ts`          | finding sessions by id or prefix; unreadable sessions; renaming            |
-| `update-check.test.ts`      | which update notices appear; parsing `npm view` output                     |
-| `builtin-commands.test.ts`  | parsing pi's command list; the copy matches the pinned pi                  |
-| `notices.test.ts`           | counting new changelog entries                                             |
-| `hub-state-probe.test.ts`   | the `PI_HUB_STATE` snapshot file: disabled, written, deduplicated          |
-| `hub-editor.test.ts`        | widths; row budget; filter and picking; page keys; tab; rename; restore    |
-| `check-comments.test.ts`    | the comment checker                                                        |
-| `check-duplication.test.ts` | the duplication check, including real jscpd runs                           |
+| File                        | Covers                                                                      |
+| --------------------------- | --------------------------------------------------------------------------- |
+| `versions.test.ts`          | version ordering, including prereleases and build metadata                  |
+| `npm-specs.test.ts`         | spec validation (including injection attempts) and splitting                |
+| `session-text.test.ts`      | escape stripping, labels, short ages, relative times, home paths, filter    |
+| `session-tree.test.ts`      | fork nesting and prefixes, ordering, unlisted parents, Windows paths, loops |
+| `session-preview.test.ts`   | finding the last exchange, reading a file's tail, the preview cache         |
+| `sessions.test.ts`          | finding sessions by id or prefix; unreadable sessions; renaming             |
+| `update-check.test.ts`      | which update notices appear; parsing `npm view` output                      |
+| `builtin-commands.test.ts`  | parsing pi's command list; the copy matches the pinned pi                   |
+| `notices.test.ts`           | counting new changelog entries                                              |
+| `hub-state-probe.test.ts`   | the `PI_HUB_STATE` snapshot file: disabled, written, deduplicated           |
+| `hub-editor.test.ts`        | widths; row budget; filter and picking; page keys; tab; rename; restore     |
+| `check-comments.test.ts`    | the comment checker                                                         |
+| `check-duplication.test.ts` | the duplication check, including real jscpd runs                            |
 
 `hub-editor.test.ts` builds a `HubEditor` with fake TUI, editor theme and keybinding objects. Extend
 those fakes rather than reaching for a real terminal.

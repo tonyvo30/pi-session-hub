@@ -9,13 +9,15 @@ It opens:
 
 - on plain `pi` startup, in a new empty session: pick a session to continue, or press esc to stay in
   the fresh session;
-- after `/exit`, which starts a new session linked to the one you left and returns you to the hub;
+- after `/exit`, which starts a new session and returns you to the hub;
 - on demand with `/hub`.
 
 In the hub:
 
 - ↑↓ select a session and enter opens it. The list shows each session's name (or first message), when
-  it last changed and its message count, most recent first. Page up/down and home/end move further.
+  its message count and how long ago it last changed, most recent first; sessions forked or cloned
+  from another one (`/fork`, `/clone`) are nested under it, as in pi's `/resume`. Page up/down and
+  home/end move further.
   Below the list, a preview shows the selected session's last message and reply.
 - Typing filters the list by name, first message or id. ↓ picks a match, and enter then opens it;
   without a pick, enter starts a new session with the text.

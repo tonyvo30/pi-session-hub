@@ -27,7 +27,7 @@ comments in the code are one-line versions of the items here. Last verified agai
 | `context.switchSession(path)`                                                             | `sessions.ts`                  |                                                                     |
 | `pi.setSessionName`, `SessionManager.open(path).appendSessionInfo(name)`                  | `sessions.ts`                  | rename: the open session, or another one                            |
 | `CustomEditor.actionHandlers` (`app.session.resume`)                                      | `hub-editor.ts`                | tab opens pi's picker                                               |
-| `context.newSession({ parentSession, withSession })`                                      | `index.ts`, `hub-editor.ts`    | returns `{ cancelled }`                                             |
+| `context.newSession({ withSession })`                                                     | `index.ts`, `hub-editor.ts`    | returns `{ cancelled }`; no `parentSession`, see below              |
 | `context.isIdle`, `abort`, `waitForIdle`, `shutdown`, `mode`, `hasUI`, `isProjectTrusted` | several                        |                                                                     |
 | `context.sessionManager` (`getEntries`, `getCwd`, `getSessionDir`, `getSessionFile`)      | `sessions.ts`, `show-hub.ts`   |                                                                     |
 | `SessionManager.list(cwd, sessionDir)`                                                    | `sessions.ts`                  | sessions for one directory only                                     |
@@ -130,10 +130,15 @@ Interactive mode keeps the open session's name in memory, so renaming it goes th
 line and does not rewrite the file. A session open in another pi process does not see the new name
 until it reloads, which is the same as with pi's picker.
 
-### Session parent links are not forks
+### A parent session means a fork
 
-`SessionInfo.parentSessionPath` is set by `/exit` and by prompts typed in the hub, not only by
-`/fork`, so nearly every session has a parent. The hub does not show it.
+pi records `parentSession` in a session's header only for `/fork` and `/clone` (and for extensions
+that pass it to `newSession`); `/new` records none. pi's `/resume` picker nests sessions under their
+parent, and the hub's list does the same (`session-tree.ts`, a port of pi's `buildSessionTree` and
+`flattenSessionTree`), so the hub creates sessions without a parent on `/exit` and for prompts typed in
+it. Hub versions before this one did pass the session left as parent, so sessions they created show
+as forks in both lists. A clone keeps its source's message times, so its age matches the source's
+until it gets a new message. Ages use pi's short format (`formatSessionDate` in pi's picker).
 
 ### Console output goes straight to the terminal
 

@@ -5,23 +5,24 @@ read `pi-integration.md` before changing anything that talks to pi.
 
 ## Modules
 
-| Module                    | Responsibility                                                                                                    | Depends on                                                                                            |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `index.ts`                | Entry point pi loads. Registers `--no-hub`, `/hub`, `/exit` and the `session_start` hook.                         | `sessions`, `show-hub`, `errors`                                                                      |
-| `src/show-hub.ts`         | Gathers sessions, notices and command names, then installs the hub editor.                                        | `hub-editor`, `notices`, `update-check`, `sessions`, `builtin-commands`                               |
-| `src/hub-editor.ts`       | `HubEditor`: the editor component. Input routing, session list and filter, rendering.                             | `sessions`, `session-preview`, `session-text`, `theme`, `hub-state-probe`, `notices` (type), `errors` |
-| `src/hub-state-probe.ts`  | Writes the hub's state as JSON to the `PI_HUB_STATE` file, for end-to-end tests and the driver.                   | none                                                                                                  |
-| `src/session-preview.ts`  | Reads a session file's last exchange for the preview, and the delayed, cached loading of it.                      | none                                                                                                  |
-| `src/sessions.ts`         | Listing sessions, finding one by id or prefix, switching to it, renaming one, `safeNotify`.                       | `session-text`, `errors`                                                                              |
-| `src/notices.ts`          | The `Notice` type and the notices computed at hub start: version, changelog, trust, git packages, drift warnings. | `builtin-commands`, `settings`, `theme`, `versions`                                                   |
-| `src/update-check.ts`     | Background npm update check with its cache; appends notices while the hub is open.                                | `npm-specs`, `settings`, `session-text`, `versions`, `notices` (type)                                 |
-| `src/builtin-commands.ts` | The hand-kept copy of pi's built-in command names and the drift detection against the installed pi.               | none                                                                                                  |
-| `src/theme.ts`            | Finds pi's live theme, or falls back to unstyled text.                                                            | `notices` (type)                                                                                      |
-| `src/session-text.ts`     | Pure text helpers: labels, descriptions, relative times, home paths, escape stripping, the session filter.        | none                                                                                                  |
-| `src/settings.ts`         | Reads `~/.pi/agent/settings.json` and JSON files without throwing.                                                | none                                                                                                  |
-| `src/npm-specs.ts`        | Validates and splits npm package specs from settings.                                                             | none                                                                                                  |
-| `src/versions.ts`         | Semver-style version comparison.                                                                                  | none                                                                                                  |
-| `src/errors.ts`           | `describeError` for user-facing messages.                                                                         | none                                                                                                  |
+| Module                    | Responsibility                                                                                                    | Depends on                                                                                                            |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `index.ts`                | Entry point pi loads. Registers `--no-hub`, `/hub`, `/exit` and the `session_start` hook.                         | `sessions`, `show-hub`, `errors`                                                                                      |
+| `src/show-hub.ts`         | Gathers sessions, notices and command names, then installs the hub editor.                                        | `hub-editor`, `notices`, `update-check`, `sessions`, `builtin-commands`                                               |
+| `src/hub-editor.ts`       | `HubEditor`: the editor component. Input routing, session list and filter, rendering.                             | `sessions`, `session-preview`, `session-tree`, `session-text`, `theme`, `hub-state-probe`, `notices` (type), `errors` |
+| `src/hub-state-probe.ts`  | Writes the hub's state as JSON to the `PI_HUB_STATE` file, for end-to-end tests and the driver.                   | none                                                                                                                  |
+| `src/session-preview.ts`  | Reads a session file's last exchange for the preview, and the delayed, cached loading of it.                      | none                                                                                                                  |
+| `src/sessions.ts`         | Listing sessions, finding one by id or prefix, switching to it, renaming one, `safeNotify`.                       | `session-text`, `errors`                                                                                              |
+| `src/notices.ts`          | The `Notice` type and the notices computed at hub start: version, changelog, trust, git packages, drift warnings. | `builtin-commands`, `settings`, `theme`, `versions`                                                                   |
+| `src/update-check.ts`     | Background npm update check with its cache; appends notices while the hub is open.                                | `npm-specs`, `settings`, `session-text`, `versions`, `notices` (type)                                                 |
+| `src/builtin-commands.ts` | The hand-kept copy of pi's built-in command names and the drift detection against the installed pi.               | none                                                                                                                  |
+| `src/theme.ts`            | Finds pi's live theme, or falls back to unstyled text.                                                            | `notices` (type)                                                                                                      |
+| `src/session-tree.ts`     | Orders sessions as a fork tree (forks under their source, newest activity first) with tree prefixes.              | `session-text`                                                                                                        |
+| `src/session-text.ts`     | Pure text helpers: labels, descriptions, short ages, path keys, home paths, escape stripping, the session filter. | none                                                                                                                  |
+| `src/settings.ts`         | Reads `~/.pi/agent/settings.json` and JSON files without throwing.                                                | none                                                                                                                  |
+| `src/npm-specs.ts`        | Validates and splits npm package specs from settings.                                                             | none                                                                                                                  |
+| `src/versions.ts`         | Semver-style version comparison.                                                                                  | none                                                                                                                  |
+| `src/errors.ts`           | `describeError` for user-facing messages.                                                                         | none                                                                                                                  |
 
 Dependencies only point down this table, apart from type-only imports of `Notice` and `NoticeColor`.
 The modules marked "none" import no other hub module, so they can be tested on their own;
@@ -80,7 +81,8 @@ in the background, without effect. It sets `restored` only after
 ### `/exit`
 
 1. Outside TUI mode, or in a session with no messages, it shuts pi down.
-2. Otherwise it waits for idle and calls `context.newSession` with the current session as parent.
+2. Otherwise it waits for idle and calls `context.newSession`, without a parent session: like pi's `/new`,
+   the new session is not a fork of the one left.
 3. When the hub is enabled, the new session's `withSession` callback sends `/hub`, which re-enters the
    `/hub` flow above.
 4. If pi reports the switch as canceled, it says so.
@@ -129,8 +131,10 @@ Any failure only means fewer notices; the check never surfaces an error.
 1. title line: `pi hub`, pi version, shortened current directory;
 2. one line per notice;
 3. a blank line;
-4. the session list: a header, 3–8 rows, and a "more" line; while filtering, the header counts the
-   matches, and no match shows a pointer to `/resume`;
+4. the session list: a header, 3–8 rows, and a "more" line. Each row is the marker, the tree prefix
+   (`├─`, `└─`, `│`) for forks, the label, and on the right the message count and age (`3 5m`, `2 3mo`),
+   as in pi's picker. While filtering, matches are a flat list and the header counts them; no match
+   shows a pointer to `/resume`;
 5. the preview: two lines with the selected session's last user message (`›`) and the last reply text
    after it (`‹`), blank until loaded;
 6. the base editor's own lines (input box and autocomplete);
@@ -151,6 +155,7 @@ inject terminal escape sequences.
 | ----------------------------------------- | ---------------------------------------------------------------------------------- |
 | A new key or input behavior               | `HubEditor.handleInput` / `handleSubmitKey`                                        |
 | What a session row shows                  | `session-text.ts` (`sessionLabel`, `sessionDescription`), then `renderSessionList` |
+| How forks are ordered and drawn           | `session-tree.ts` (`buildSessionTreeRows`)                                         |
 | What the filter matches                   | `session-text.ts` (`filterFromEditorText`, `sessionMatchesFilter`)                 |
 | What the preview shows                    | `session-preview.ts` (`findLastExchange`), then `renderPreview`                    |
 | A new notice computed at start            | `notices.ts` (`buildLocalNotices`)                                                 |

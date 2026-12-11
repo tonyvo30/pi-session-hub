@@ -26,6 +26,7 @@ const keybindings = { matches: () => false, getKeys: () => [] } as unknown as Ke
 function makeEditor(overrides: Partial<HubEditorOptions> = {}): HubEditor {
   const sessions = Array.from({ length: 12 }, (_, index) => ({
     id: `session-${index}-0000000000`,
+    path: `/sessions/session-${index}.jsonl`,
     name: `a fairly long session name number ${index} with more words`,
     firstMessage: "hi",
     messageCount: 120 + index,
@@ -67,6 +68,7 @@ test("notices take rows from the session list on a short terminal", () => {
   const shortTui = { requestRender() {}, terminal: { rows: 24, columns: 80 } } as unknown as TUI;
   const sessions = Array.from({ length: 12 }, (_, index) => ({
     id: `session-${index}-0000000000`,
+    path: `/sessions/session-${index}.jsonl`,
     name: `session ${index}`,
     firstMessage: "hi",
     messageCount: 1,
@@ -97,6 +99,7 @@ test("typing filters the list, and a match is picked only with the arrow keys", 
   } as unknown as KeybindingsManager;
   const sessions = ["alpha", "beta one", "beta two", "gamma"].map((name, index) => ({
     id: `session-${index}-0000000000`,
+    path: `/sessions/session-${index}.jsonl`,
     name,
     firstMessage: "hi",
     messageCount: 1,
@@ -220,6 +223,7 @@ test("up also picks the top match first", () => {
   } as unknown as KeybindingsManager;
   const sessions = ["beta one", "beta two"].map((name, index) => ({
     id: `session-${index}-0000000000`,
+    path: `/sessions/session-${index}.jsonl`,
     name,
     firstMessage: "hi",
     messageCount: 1,
@@ -253,6 +257,7 @@ test("page keys move a page, home and end jump to the ends, and the hub captures
   } as unknown as KeybindingsManager;
   const sessions = Array.from({ length: 12 }, (_, index) => ({
     id: `session-${index}-0000000000`,
+    path: `/sessions/session-${index}.jsonl`,
     name: `session ${index}`,
     firstMessage: "hi",
     messageCount: 1,
@@ -289,6 +294,47 @@ test("page keys move a page, home and end jump to the ends, and the hub captures
   editor.handleInput("\x12");
   assert.equal(editor.capturesViewportInput, false);
   assert.match(editor.render(100).join("\n"), /enter saves the name · esc cancels/);
+});
+
+test("rows nest forks while browsing, list matches flat while filtering, and end with count and age", () => {
+  const now = Date.now();
+  const sessions = [
+    { name: "source notes", path: "/sessions/source.jsonl", minutesAgo: 30 },
+    { name: "fork notes", path: "/sessions/fork.jsonl", minutesAgo: 5, parent: "/sessions/source.jsonl" },
+  ].map((entry, index) => ({
+    id: `session-${index}-0000000000`,
+    path: entry.path,
+    parentSessionPath: entry.parent,
+    name: entry.name,
+    firstMessage: "hi",
+    messageCount: 3,
+    modified: new Date(now - entry.minutesAgo * 60_000),
+  })) as SessionInfo[];
+  const editor = new HubEditor(fakeTui, editorTheme, keybindings, {
+    context: {} as ExtensionCommandContext,
+    pi: {} as ExtensionAPI,
+    cwd: "/project",
+    sessions,
+    notices: [],
+    commandNames: new Set(),
+    registeredCommandNames: new Set(),
+  });
+  const rows = (): string[] => editor.render(60).filter((line) => /notes\s+3 \w+$/.test(line));
+
+  assert.deepEqual(
+    rows().map((line) => line.replace(/\s+\d+ \w+$/, "")),
+    ["→ source notes", "  └─ fork notes"],
+  );
+  for (const line of rows()) {
+    assert.equal(visibleWidth(line), 60);
+    assert.match(line, /\s3 (30m|5m)$/);
+  }
+
+  for (const character of "notes") editor.handleInput(character);
+  assert.deepEqual(
+    rows().map((line) => line.replace(/\s+\d+ \w+$/, "")),
+    ["  source notes", "  fork notes"],
+  );
 });
 
 test("a failed restore can be retried with esc", () => {

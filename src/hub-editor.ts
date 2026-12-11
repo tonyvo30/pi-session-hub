@@ -31,6 +31,7 @@ import {
   sessionTextPreview,
   shortenHomePath,
 } from "./session-text.ts";
+import { buildSessionTreeRows, type SessionTreeRow } from "./session-tree.ts";
 import {
   hasMessagesOrUnreadable,
   listNonEmptySessionsNewestFirst,
@@ -75,6 +76,7 @@ export class HubEditor extends CustomEditor {
   private lastMaxVisibleSessions = MAXIMUM_VISIBLE_SESSIONS;
   private previewCache: SessionPreviewCache;
   private renameTarget: SessionInfo | undefined;
+  private sessionTree: { sessions: SessionInfo[]; rows: SessionTreeRow[] } | undefined;
   private textBeforeRename = "";
   private stateProbe = new HubStateProbe();
   private lastPreviewShown = false;
@@ -315,9 +317,17 @@ export class HubEditor extends CustomEditor {
     return filterFromEditorText(this.renameTarget ? this.textBeforeRename : this.getText());
   }
 
+  private sessionTreeRows(): SessionTreeRow[] {
+    const sessions = this.options.sessions;
+    if (this.sessionTree?.sessions !== sessions) {
+      this.sessionTree = { sessions, rows: buildSessionTreeRows(sessions) };
+    }
+    return this.sessionTree.rows;
+  }
+
   private visibleSessions(): SessionInfo[] {
     const filter = this.currentFilter();
-    if (filter === "") return this.options.sessions;
+    if (filter === "") return this.sessionTreeRows().map((row) => row.session);
     return this.options.sessions.filter((session) => sessionMatchesFilter(session, filter));
   }
 
@@ -403,7 +413,6 @@ export class HubEditor extends CustomEditor {
     }
     context
       .newSession({
-        parentSession: context.sessionManager.getSessionFile(),
         withSession: async (newSessionContext) => {
           newSessionContext
             .sendUserMessage(text, { expandPromptTemplates: true })
@@ -512,23 +521,29 @@ export class HubEditor extends CustomEditor {
       ? `new name for "${sessionLabel(this.renameTarget)}" — type it below`
       : isFiltering
         ? `${sessions.length} of ${allSessionCount} session${plural} match`
-        : `${allSessionCount} session${plural} for this directory — most recent first`;
+        : `${allSessionCount} session${plural} for this directory — most recent first, forks nested`;
     const lines = [theme.fg("muted", headerText)];
     const showSelection = this.isSelectionShown();
+    const treePrefixes = new Map(
+      isFiltering ? [] : this.sessionTreeRows().map((row) => [row.session.id, row.treePrefix]),
+    );
     const start = Math.max(0, Math.min(this.selectedIndex - maxVisible + 1, sessions.length - maxVisible));
     const end = Math.min(sessions.length, start + maxVisible);
     for (let index = start; index < end; index++) {
       const session = sessions[index];
       if (!session) continue;
       const isSelected = showSelection && index === this.selectedIndex;
-      const description = truncateToWidth(` ${sessionDescription(session)}`, Math.max(0, width - 16));
-      const label = truncateToWidth(
-        sessionLabel(session),
-        Math.max(1, width - visibleWidth(description) - 2),
-      );
+      const treePrefix = treePrefixes.get(session.id) ?? "";
+      const ageColumn = sessionDescription(session);
+      const labelWidth = width - 2 - visibleWidth(treePrefix) - visibleWidth(ageColumn) - 2;
+      const label = sessionLabel(session, Math.max(1, labelWidth));
       const marker = isSelected ? "→" : " ";
+      const leftWidth = 2 + visibleWidth(treePrefix) + visibleWidth(label);
+      const spacing = " ".repeat(Math.max(1, width - leftWidth - visibleWidth(ageColumn)));
+      const labelColor = isSelected ? "accent" : "text";
       lines.push(
-        `${theme.fg(isSelected ? "accent" : "text", `${marker} ${label}`)}${theme.fg("dim", description)}`,
+        `${theme.fg(labelColor, `${marker} `)}${theme.fg("dim", treePrefix)}${theme.fg(labelColor, label)}` +
+          `${spacing}${theme.fg("dim", ageColumn)}`,
       );
     }
     if (sessions.length > maxVisible) {

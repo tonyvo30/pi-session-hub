@@ -52,7 +52,6 @@ export default function registerSessionHub(pi: ExtensionAPI): void {
       // pi-api: newSession tears down this extension instance; context must not be used after it,
       // except through safeNotify.
       const result = await context.newSession({
-        parentSession: context.sessionManager.getSessionFile(),
         withSession: enabled
           ? async (newSessionContext) => {
               newSessionContext
