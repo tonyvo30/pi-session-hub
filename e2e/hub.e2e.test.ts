@@ -78,7 +78,7 @@ test("/exit returns to the hub; arrows move the selection and the preview, enter
     assert.equal(hub.selectedSessionId, secondId);
     await run.terminal.waitForScreen(`‹ ${FAKE_REPLY_PREFIX}second topic`);
     await run.terminal.waitForScreen("› second topic");
-    await run.terminal.waitForScreen(/second topic\s+\d+ (now|\dm)/);
+    await run.terminal.waitForScreen(/second topic\s+\d+ messages · (now|\dm)/);
     for (const sessionFile of sessionFiles(run.sandbox.agentFolder)) {
       assert.equal(sessionHeader(sessionFile).parentSession, undefined, "/exit records no parent session");
     }

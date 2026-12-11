@@ -319,20 +319,20 @@ test("rows nest forks while browsing, list matches flat while filtering, and end
     commandNames: new Set(),
     registeredCommandNames: new Set(),
   });
-  const rows = (): string[] => editor.render(60).filter((line) => /notes\s+3 \w+$/.test(line));
+  const rows = (): string[] => editor.render(60).filter((line) => /notes\s+3 messages · \w+$/.test(line));
 
   assert.deepEqual(
-    rows().map((line) => line.replace(/\s+\d+ \w+$/, "")),
+    rows().map((line) => line.replace(/\s+\d+ messages · \w+$/, "")),
     ["→ source notes", "  └─ fork notes"],
   );
   for (const line of rows()) {
     assert.equal(visibleWidth(line), 60);
-    assert.match(line, /\s3 (30m|5m)$/);
+    assert.match(line, /\s3 messages · (30m|5m)$/);
   }
 
   for (const character of "notes") editor.handleInput(character);
   assert.deepEqual(
-    rows().map((line) => line.replace(/\s+\d+ \w+$/, "")),
+    rows().map((line) => line.replace(/\s+\d+ messages · \w+$/, "")),
     ["  source notes", "  fork notes"],
   );
 });

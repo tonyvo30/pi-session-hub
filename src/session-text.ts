@@ -74,5 +74,6 @@ export function sessionMatchesFilter(session: SessionInfo, filter: string): bool
 }
 
 export function sessionDescription(session: SessionInfo, now = Date.now()): string {
-  return `${session.messageCount} ${sessionAgeLabel(session.modified, now)}`;
+  const plural = session.messageCount === 1 ? "" : "s";
+  return `${session.messageCount} message${plural} · ${sessionAgeLabel(session.modified, now)}`;
 }

@@ -46,15 +46,15 @@ test("session label falls back to the short id", () => {
 
 test("session description shows the message count and a short age, as pi's picker does", () => {
   const now = Date.now();
-  const description = (minutesAgo: number): string =>
-    sessionDescription(makeSession({ messageCount: 3, modified: new Date(now - minutesAgo * 60_000) }), now);
-  assert.equal(description(0), "3 now");
-  assert.equal(description(5), "3 5m");
-  assert.equal(description(3 * 60), "3 3h");
-  assert.equal(description(2 * 1440), "3 2d");
-  assert.equal(description(15 * 1440), "3 2w");
-  assert.equal(description(95 * 1440), "3 3mo");
-  assert.equal(description(800 * 1440), "3 2y");
+  const description = (messageCount: number, minutesAgo: number): string =>
+    sessionDescription(makeSession({ messageCount, modified: new Date(now - minutesAgo * 60_000) }), now);
+  assert.equal(description(1, 0), "1 message · now");
+  assert.equal(description(3, 5), "3 messages · 5m");
+  assert.equal(description(3, 3 * 60), "3 messages · 3h");
+  assert.equal(description(3, 2 * 1440), "3 messages · 2d");
+  assert.equal(description(3, 15 * 1440), "3 messages · 2w");
+  assert.equal(description(3, 95 * 1440), "3 messages · 3mo");
+  assert.equal(description(3, 800 * 1440), "3 messages · 2y");
 });
 
 test("relative time labels step from minutes to days", () => {

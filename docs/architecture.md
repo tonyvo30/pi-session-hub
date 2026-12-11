@@ -135,8 +135,8 @@ Any failure only means fewer notices; the check never surfaces an error.
 2. one line per notice;
 3. a blank line;
 4. the session list: a header, 3–8 rows, and a "more" line. Each row is the marker, the tree prefix
-   (`├─`, `└─`, `│`) for forks, the label, and on the right the message count and age (`3 5m`, `2 3mo`),
-   as in pi's picker. While filtering, matches are a flat list and the header counts them; no match
+   (`├─`, `└─`, `│`) for forks, the label, and on the right the message count and age (`3 messages · 5m`,
+   `1 message · 3mo`), with ages in pi's short format. While filtering, matches are a flat list and the header counts them; no match
    shows a pointer to `/resume`;
 5. the preview: two lines with the selected session's last user message (`›`) and the last reply text
    after it (`‹`), blank until loaded;
