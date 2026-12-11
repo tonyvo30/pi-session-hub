@@ -16,5 +16,5 @@
     "noUnusedParameters": true,
     "skipLibCheck": true
   },
-  "include": ["*.ts", "src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts"]
+  "include": ["*.ts", "src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts", "e2e/**/*.ts"]
 }

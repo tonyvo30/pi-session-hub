@@ -16,7 +16,9 @@
     "check-comments": "node scripts/check-comments.ts",
     "check-duplication": "node scripts/check-duplication.ts",
     "test": "node --test \"test/**/*.test.ts\"",
-    "check": "npm run typecheck && npm run lint && npm run check-comments && npm run check-duplication && npm test"
+    "check": "npm run typecheck && npm run lint && npm run check-comments && npm run check-duplication && npm test",
+    "e2e": "node --test --test-concurrency=4 \"e2e/**/*.e2e.test.ts\"",
+    "drive": "node e2e/drive.ts"
   },
   "engines": {
     "node": ">=22.19.0"
@@ -25,7 +27,9 @@
     "@biomejs/biome": "2.6.10",
     "@earendil-works/pi-coding-agent": "1.9.1",
     "@types/node": "22.20.8",
+    "@xterm/headless": "6.0.0",
     "jscpd": "5.4.3",
+    "node-pty": "1.1.0",
     "typescript": "6.0.3"
   }
 }

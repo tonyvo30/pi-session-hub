@@ -8,7 +8,7 @@ import ts from "typescript";
 
 export const MINIMUM_COPIES = 3;
 const MINIMUM_CLONE_LINES = 3;
-const SCANNED_PATHS = ["index.ts", "src", "scripts"];
+const SCANNED_PATHS = ["index.ts", "src", "scripts", "e2e/driver", "e2e/drive.ts", "e2e/hub-run.ts"];
 const JSCPD_OPTIONS = [
   "--format",
   "typescript",

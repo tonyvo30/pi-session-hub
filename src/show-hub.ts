@@ -35,6 +35,12 @@ export async function showHub(context: ExtensionCommandContext, pi: ExtensionAPI
       () => tui.requestRender(),
       () => editor.isRestored(),
     );
+    // pi-api: pi removes extension editors before a session switch without telling them, for example
+    // when a session is picked in pi's picker opened from the hub.
+    const stopWatchingShutdown = pi.on("session_shutdown", () => {
+      editor.markClosedByPi();
+      stopWatchingShutdown();
+    });
     return editor;
   });
 }

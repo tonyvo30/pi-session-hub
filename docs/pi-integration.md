@@ -144,6 +144,30 @@ problems as hub notices or with `safeNotify`, never with `console.*`.
 | session files (`*.jsonl`) of the listed sessions   | read (tail), appended | the preview; rename appends a `session_info` entry                     |
 | `PI_OFFLINE`                                       | environment           | use only the cache                                                     |
 | `PI_HUB_DEBUG`                                     | environment           | path of a JSON-lines log of input and selection events                 |
+| `PI_HUB_STATE`                                     | environment           | path of a JSON file with the hub's current state, for end-to-end tests |
+
+### pi removes the hub without telling it
+
+Before a session switch pi removes extension editors (`resetExtensionUI`) without calling anything
+on them. The hub learns of it through `session_shutdown`, which `pi.on` lets it subscribe to after
+loading; `pi.on` returns a function that ends the subscription.
+
+## What the end-to-end driver relies on
+
+`e2e/driver/` starts pi as a program, so it depends on pi's command line rather than its types:
+
+- The CLI entry is `dist/bundle/cli.js` in the pi package, found through `getPackageDir()`; the
+  package's `exports` do not include `package.json`.
+- `PI_CODING_AGENT_DIR` moves the whole agent folder (settings, auth, sessions), which is what keeps
+  test runs out of `~/.pi`.
+- `--no-extensions` still loads extensions named with `--extension`. `--no-skills` and
+  `--no-prompt-templates` are needed as well: skills are also found outside the agent folder.
+- pi only starts its TUI when stdin is a terminal, hence the pseudo-terminal.
+- `fauxProvider` from `@earendil-works/pi-ai`, passed to `pi.registerProvider`, gives a model that
+  needs no key. Its responses are a queue that it takes from before running a reply factory, so a
+  request that fails early uses one up; the fake model queues 10,000 replies.
+- Enter while autocomplete is open goes to pi's submit handler without leaving the hub, so `/model`
+  picked from autocomplete opens pi's picker while the hub stays installed.
 
 ## Windows
 
@@ -164,4 +188,4 @@ problems as hub notices or with `safeNotify`, never with `console.*`.
 5. Update `BUILTIN_COMMANDS_LAST_VERIFIED_PI_VERSION` and `THEME_KEY_LAST_VERIFIED_PI_VERSION`, and the
    version at the top of this page.
 6. Re-read this page's undocumented items against the new pi's changelog, then do the manual check in
-   `testing-and-tooling.md`.
+   `testing-and-tooling.md`, starting with `npm run e2e`; it fails on most behavior changes above.

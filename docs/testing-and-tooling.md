@@ -1,6 +1,7 @@
 # Testing and tooling
 
-What the automated checks cover, what they do not, and how to check the hub by hand.
+What the automated checks cover, what they do not, the end-to-end driver, and how to check the hub by
+hand.
 
 ## Tests
 
@@ -22,6 +23,7 @@ What the automated checks cover, what they do not, and how to check the hub by h
 | `update-check.test.ts`      | which update notices appear; parsing `npm view` output                     |
 | `builtin-commands.test.ts`  | parsing pi's command list; the copy matches the pinned pi                  |
 | `notices.test.ts`           | counting new changelog entries                                             |
+| `hub-state-probe.test.ts`   | the `PI_HUB_STATE` snapshot file: disabled, written, deduplicated          |
 | `hub-editor.test.ts`        | widths with a preview; row budget; filter; tab; rename; restore            |
 | `check-comments.test.ts`    | the comment checker                                                        |
 | `check-duplication.test.ts` | the duplication check, including real jscpd runs                           |
@@ -29,13 +31,88 @@ What the automated checks cover, what they do not, and how to check the hub by h
 `hub-editor.test.ts` builds a `HubEditor` with fake TUI, editor theme and keybinding objects. Extend
 those fakes rather than reaching for a real terminal.
 
-### Not covered by tests
+### Not covered by unit tests
 
 Anything that needs a running pi: session switching, `/exit`, the submit handler pi wires onto the
-editor, autocomplete, the live theme, and real `npm view` calls. Check these by hand after changing
-`index.ts`, `hub-editor.ts`, `sessions.ts` or `update-check.ts`, and after upgrading pi.
+editor, autocomplete, pi's pickers and resizing. `npm run e2e` covers these (see below). Neither
+covers the live theme's colors, real `npm view` calls, a real model, or the key encodings of real
+terminals; check those by hand after changing `theme.ts` or `update-check.ts`, and after upgrading pi.
+
+## End-to-end tests and the driver
+
+`npm run e2e` runs `e2e/**/*.e2e.test.ts`. Each scenario starts the pinned pi
+(`node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js`, run with the current Node) in a
+pseudo-terminal and drives it with keystrokes, as a person would. Together the scenarios cover the
+manual check below, steps 1 to 9.
+
+### The driver (`e2e/driver/`)
+
+It knows nothing about the hub, so it can drive pi with any extension:
+
+- `pi-terminal.ts`: `PiTerminal` runs a command in a pseudo-terminal (`node-pty`) and feeds the output
+  to a headless terminal emulator (`@xterm/headless`), whose replies to terminal queries go back to
+  pi. `type`, `press` (named keys, sent as legacy escape sequences), `resize`, `screenText`,
+  `waitForScreen`, `waitForScreenWithout`, `waitForQuiet` and `waitForExit`. A wait that times out
+  throws with the last screen. `waitForQuiet` counts input as activity, so it never returns before pi
+  has had a quiet period to react to the last keystroke.
+- `pi-sandbox.ts`: `createPiSandbox` makes a temporary folder with an agent folder (pointed to by
+  `PI_CODING_AGENT_DIR`, with a minimal `settings.json`) and a workspace to run pi in. pi inherits
+  only an allowlist of system variables (`inheritedEnvironment`): no API keys, tokens or `PI_*`
+  settings reach it, so it cannot call a real model with your credentials. `launchPi` starts pi there with `--offline`, `--no-extensions`,
+  `--no-skills`, `--no-prompt-templates`, the given extensions and the fake model. Nothing in
+  `~/.pi` is read or written. A failed removal of the sandbox only warns, so it cannot hide a test's
+  own failure.
+- `fake-model-extension.ts`: registers pi's faux provider as `fake-provider/fake-model`, which
+  answers every prompt with `Fake reply to: <prompt>`, so no test calls a real model.
+
+### The hub's scenarios
+
+- `hub-run.ts`: `startHub` launches pi with the hub in a sandbox, with `PI_HUB_STATE` set (after
+  deleting any state file left by an earlier run in the same sandbox), and `waitForState` polls that
+  file. `createSessionFromHub` types a prompt in the hub, waits for the
+  reply, and `/exit`s back to the hub, which is how scenarios make sessions.
+- `hub.e2e.test.ts`: one test per behavior, each in its own sandbox. Assert on the hub state where it
+  says what is needed (mode, filter, selection, matches, preview), and on the screen for what only the
+  screen shows (pi's pickers, replies, the layout).
+
+With the hub's state probe set (`PI_HUB_STATE=<file>`), the hub writes one JSON object to the file
+whenever what it shows changes, and once more when it closes: `restored`, `mode` (`browse`, `filter`
+or `rename`), `editorText`, `filter`, `matchPicked`, `selectedSessionId` (`null` when no row is
+marked), `matchingSessionIds` (newest first), `sessionCount`, `sessionRowLimit` and `previewShown`.
+While pi's own pickers are open over the hub the file keeps the hub's last state; when pi switches
+sessions, `restored` becomes `true`.
+
+### `npm run drive`: trying an interaction
+
+`e2e/drive.ts` runs a JSON list of steps against a sandboxed hub and prints the screen and the hub
+state for every `snapshot` step and at the end (`--json` for machine-readable output, `--keep` to
+keep the sandbox). `npm run drive -- --help` lists the steps. For example:
+
+```sh
+npm run drive -- --steps '[{"createSession":"first"},{"createSession":"second"},{"press":"down"},{"snapshot":"moved"}]'
+```
+
+Steps and size options are checked before pi starts. It exits with 1 and prints the screen at the
+failing step when a wait times out; a snapshot of a screen that never stops changing is labeled "pi
+was still drawing" instead of failing. Use it to explore
+or reproduce behavior, then write what should hold as a scenario in `hub.e2e.test.ts`.
+
+### Limits
+
+- Keys are sent in the legacy encoding. The headless emulator does not take up pi's request for the
+  kitty keyboard protocol, so that path is not exercised.
+- `node-pty` is a native module. It ships prebuilt binaries for Windows and macOS; on Linux, `npm ci`
+  compiles it, which needs Python, make and a C++ compiler.
+- On Windows, `node-pty` can keep Node running after the program in the terminal exits on its own,
+  so `drive.ts` ends its process explicitly. Scenarios always stop pi with `stop()`, which does not
+  leave it running.
+- CI does not run `npm run e2e` yet.
 
 ## Manual check
+
+`npm run e2e` automates steps 1 to 9. Do them by hand when the end-to-end tests cannot see the
+problem: colors and the live theme, a real model, a real terminal's keys, or a change to pi you have
+not yet covered with a scenario.
 
 1. `pi --help` lists `--no-hub`: the extension loads.
 2. Start `pi` in a scratch folder (sessions are stored per directory, so this keeps test sessions

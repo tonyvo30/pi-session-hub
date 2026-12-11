@@ -39,6 +39,8 @@ set.
 - `/exit`: leave the session and return to the hub. In an empty session it quits pi.
 - `pi --no-hub`: skip the automatic hub at startup and after `/exit`. `/hub` still works.
 - `PI_HUB_DEBUG=<file>`: append input and selection events to a debug log.
+- `PI_HUB_STATE=<file>`: write the hub's current state as JSON, for end-to-end tests. The file holds
+  the typed text and session ids in plain text and stays after pi exits.
 
 ## Limitations
 
@@ -63,6 +65,10 @@ The extension needs no `npm install` to run.
 ```sh
 npm install
 npm run check
+npm run e2e
 ```
+
+`npm run e2e` drives the real hub in pi headlessly, with a fake model and a throwaway agent folder.
+`npm run drive -- --help` shows how to drive it step by step and see each screen.
 
 See `AGENTS.md` for the checks, layout and code rules.

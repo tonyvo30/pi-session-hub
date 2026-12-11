@@ -26,12 +26,26 @@ Run `npm run check` before every commit. It runs, in order:
 
 The same command runs on GitHub for every push and pull request.
 
+## End-to-end checks
+
+`npm run e2e` starts the real hub in the pinned pi inside a pseudo-terminal, with a fake model and a
+throwaway agent folder, presses keys and checks the screen, the hub's state and the session files. It
+is not part of `npm run check` because it is slower; run it after changing `index.ts`, `src/hub-editor.ts`,
+`src/show-hub.ts` or `src/sessions.ts`, and after upgrading pi.
+
+To try an interaction without writing a test, `npm run drive -- --help` lists the steps; it prints
+the screen and the hub's state after each `snapshot` step. See `docs/testing-and-tooling.md`.
+
 ## Layout
 
 - `index.ts`: the entry point pi loads; registers `--no-hub`, `/hub`, `/exit` and the startup hook.
 - `src/`: one module per concern (hub editor, update check, session text, versions, and so on).
 - `test/`: one test file per module.
 - `scripts/check-comments.ts` and `scripts/check-duplication.ts`: the comment and rule-of-three checks.
+- `e2e/driver/`: the headless driver, which knows nothing about the hub: a pseudo-terminal running pi,
+  the sandbox and the fake model extension.
+- `e2e/hub-run.ts`, `e2e/hub.e2e.test.ts`, `e2e/drive.ts`: the hub's end-to-end scenarios and the
+  `npm run drive` command built on the driver.
 - `docs/`: technical documentation for people and agents working on the code.
 
 Relative imports use the `.ts` extension, so Node can run the files directly and pi's loader can too.
@@ -63,7 +77,8 @@ Only the rule of three is checked automatically; the others are for review.
   loop `index`, `a`/`b` in a two-argument comparator).
 - Names are complete phrases, not fragments ending in a conjunction.
 - Rule of three: extract shared code when it appears a third time. Tests may repeat themselves.
-  `npm run check-duplication` runs jscpd over `index.ts`, `src/` and `scripts/` (not `test/`) and
+  `npm run check-duplication` runs jscpd over `index.ts`, `src/`, `scripts/` and the non-test files in
+  `e2e/` (not `test/` or `*.e2e.test.ts`) and
   fails when a fragment of 20+ tokens and 3+ lines appears three or more times, including copies that
   differ only in names. Repeated import blocks do not count. It catches copied code, not the same
   logic written differently.

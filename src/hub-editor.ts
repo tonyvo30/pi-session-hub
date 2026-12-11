@@ -15,6 +15,7 @@ import {
   visibleWidth,
 } from "@earendil-works/pi-tui";
 import { describeError } from "./errors.ts";
+import { type HubMode, HubStateProbe } from "./hub-state-probe.ts";
 import type { Notice } from "./notices.ts";
 import {
   readSessionPreview,
@@ -75,6 +76,8 @@ export class HubEditor extends CustomEditor {
   private previewCache: SessionPreviewCache;
   private renameTarget: SessionInfo | undefined;
   private textBeforeRename = "";
+  private stateProbe = new HubStateProbe();
+  private lastPreviewShown = false;
 
   constructor(
     tui: TUI,
@@ -116,6 +119,36 @@ export class HubEditor extends CustomEditor {
       this.restored = true;
       this.previewCache.dispose();
     } catch {}
+    this.recordState();
+  }
+
+  markClosedByPi(): void {
+    if (this.restored) return;
+    this.restored = true;
+    this.previewCache.dispose();
+    this.recordState();
+  }
+
+  private currentMode(): HubMode {
+    if (this.renameTarget) return "rename";
+    return this.currentFilter() === "" ? "browse" : "filter";
+  }
+
+  private recordState(): void {
+    if (!this.stateProbe.isEnabled()) return;
+    const matchingSessions = this.visibleSessions();
+    this.stateProbe.record({
+      restored: this.restored,
+      mode: this.currentMode(),
+      editorText: this.getText(),
+      filter: this.currentFilter(),
+      matchPicked: this.matchPicked,
+      selectedSessionId: (this.isSelectionShown() ? this.selectedSession()?.id : undefined) ?? null,
+      matchingSessionIds: matchingSessions.map((session) => session.id),
+      sessionCount: this.options.sessions.length,
+      sessionRowLimit: this.lastMaxVisibleSessions,
+      previewShown: this.lastPreviewShown,
+    });
   }
 
   private isCommand(text: string): boolean {
@@ -394,11 +427,13 @@ export class HubEditor extends CustomEditor {
       Math.min(MAXIMUM_VISIBLE_SESSIONS, rowsLeftForSessions - previewLineCount),
     );
     this.lastMaxVisibleSessions = maxVisible;
+    this.lastPreviewShown = previewLineCount > 0;
     const hubLines = [
       ...headerLines,
       ...this.renderSessionList(width, maxVisible),
       ...this.renderPreview(width, previewLineCount),
     ];
+    this.recordState();
     return [...hubLines.map(clampToWidth), ...editorLines, footerLine];
   }
 

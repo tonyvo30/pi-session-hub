@@ -6,7 +6,7 @@ import ts from "typescript";
 export const COMMENT_TAGS = ["pi-api:", "security:", "platform:"] as const;
 export const MAX_COMMENT_LINES = 2;
 const TOOL_DIRECTIVE_PATTERN = /^\/\/\s*(biome-ignore|@ts-expect-error)\b/;
-const SCANNED_FOLDERS = [".", "src", "test", "scripts"];
+const SCANNED_FOLDERS = [".", "src", "test", "scripts", "e2e", "e2e/driver"];
 
 export interface CommentViolation {
   file: string;
