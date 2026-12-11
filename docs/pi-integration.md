@@ -170,6 +170,12 @@ problems as hub notices or with `safeNotify`, never with `console.*`.
 | `PI_HUB_DEBUG`                                     | environment           | path of a JSON-lines log of input and selection events                 |
 | `PI_HUB_STATE`                                     | environment           | path of a JSON file with the hub's current state, for end-to-end tests |
 
+### Extensions can cancel a new session
+
+`newSession` resolves to `{ cancelled: true }` when any extension's `session_before_switch` handler
+returns `{ cancel: true }`. The context stays usable then. `/exit` reports it; a prompt typed in the
+hub is put back into the editor, since the hub had already cleared it.
+
 ### pi removes the hub without telling it
 
 Before a session switch pi removes extension editors (`resetExtensionUI`) without calling anything

@@ -15,6 +15,7 @@ const DEFAULT_STATE_TIMEOUT_MS = 15_000;
 
 export interface HubRunOptions {
   sandbox?: PiSandbox;
+  extensionPaths?: string[];
   args?: string[];
   columns?: number;
   rows?: number;
@@ -38,7 +39,7 @@ export function startHub(options: HubRunOptions = {}): HubRun {
   const stateFile = join(sandbox.rootFolder, "hub-state.json");
   rmSync(stateFile, { force: true });
   const terminal = launchPi(sandbox, {
-    extensionPaths: [HUB_ENTRY_PATH],
+    extensionPaths: [HUB_ENTRY_PATH, ...(options.extensionPaths ?? [])],
     environment: { [HUB_STATE_FILE_VARIABLE]: stateFile },
     args: options.args,
     columns: options.columns,

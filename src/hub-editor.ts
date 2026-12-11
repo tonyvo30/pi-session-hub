@@ -491,6 +491,13 @@ export class HubEditor extends CustomEditor {
             );
         },
       })
+      .then((result) => {
+        if (!result.cancelled) return;
+        safeNotify(context, "New session canceled — your prompt is back in the editor", "info");
+        try {
+          context.ui.setEditorText(text);
+        } catch {}
+      })
       .catch((error) => safeNotify(context, `New session failed: ${describeError(error)}`));
   }
 

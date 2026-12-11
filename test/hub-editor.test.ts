@@ -441,6 +441,40 @@ test("ctrl+d never quits pi from an empty hub, and the open session cannot be de
   assert.match(notices.at(-1) ?? "", /open session cannot be deleted/);
 });
 
+test("a prompt comes back to the editor when its new session is canceled", async () => {
+  const keyActions: Record<string, string> = { "\r": "tui.input.submit" };
+  const submitKeybindings = {
+    matches: (data: string, action: string) => keyActions[data] === action,
+    getKeys: () => [],
+  } as unknown as KeybindingsManager;
+  const editorTexts: string[] = [];
+  const notices: string[] = [];
+  const context = {
+    hasUI: true,
+    ui: {
+      notify: (message: string) => notices.push(message),
+      setEditorComponent() {},
+      setEditorText: (text: string) => editorTexts.push(text),
+    },
+    sessionManager: { getEntries: () => [{ type: "message" }], getSessionFile: () => "/sessions/open.jsonl" },
+    newSession: async () => ({ cancelled: true }),
+  } as unknown as ExtensionCommandContext;
+  const editor = new HubEditor(fakeTui, editorTheme, submitKeybindings, {
+    context,
+    pi: {} as ExtensionAPI,
+    cwd: "/project",
+    sessions: [],
+    notices: [],
+    commandNames: new Set(),
+    registeredCommandNames: new Set(),
+  });
+  editor.setText("a new topic");
+  editor.handleInput("\r");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(editorTexts, ["", "a new topic"]);
+  assert.match(notices.at(-1) ?? "", /New session canceled — your prompt is back in the editor/);
+});
+
 test("a failed restore can be retried with esc", () => {
   let attempts = 0;
   const context = {

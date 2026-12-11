@@ -5,6 +5,8 @@ export const FAKE_PROVIDER_NAME = "fake-provider";
 export const FAKE_MODEL_ID = "fake-model";
 export const FAKE_MODEL_REFERENCE = `${FAKE_PROVIDER_NAME}/${FAKE_MODEL_ID}`;
 export const FAKE_REPLY_PREFIX = "Fake reply to: ";
+export const SLOW_PROMPT_PREFIX = "[slow] ";
+const SLOW_REPLY_LONGEST_WAIT_MS = 60_000;
 const QUEUED_REPLY_COUNT = 10_000;
 
 interface MessageLike {
@@ -32,8 +34,19 @@ export default function registerFakeModel(pi: ExtensionAPI): void {
     provider: FAKE_PROVIDER_NAME,
     models: [{ id: FAKE_MODEL_ID, name: "Fake model for end-to-end tests" }],
   });
-  const replyToLastUserMessage: FauxResponseFactory = (context) =>
-    fauxAssistantMessage(`${FAKE_REPLY_PREFIX}${lastUserText(context.messages as MessageLike[])}`);
+  const replyToLastUserMessage: FauxResponseFactory = async (context, options) => {
+    const prompt = lastUserText(context.messages as MessageLike[]);
+    if (prompt.startsWith(SLOW_PROMPT_PREFIX.trim())) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, SLOW_REPLY_LONGEST_WAIT_MS);
+        options?.signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    }
+    return fauxAssistantMessage(`${FAKE_REPLY_PREFIX}${prompt}`);
+  };
   // pi-api: the faux provider takes a queued reply before it runs it, so a request that fails early
   // uses one up; a long queue keeps later prompts answered.
   handle.setResponses(Array.from({ length: QUEUED_REPLY_COUNT }, () => replyToLastUserMessage));

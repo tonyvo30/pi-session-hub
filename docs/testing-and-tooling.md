@@ -64,7 +64,15 @@ It knows nothing about the hub, so it can drive pi with any extension:
   `~/.pi` is read or written. A failed removal of the sandbox only warns, so it cannot hide a test's
   own failure.
 - `fake-model-extension.ts`: registers pi's faux provider as `fake-provider/fake-model`, which
-  answers every prompt with `Fake reply to: <prompt>`, so no test calls a real model.
+  answers every prompt with `Fake reply to: <prompt>`, so no test calls a real model. A prompt that
+  starts with `[slow]` gets no answer until pi aborts the request (or a minute passes), which keeps pi
+  busy for as long as a scenario needs.
+- `piArguments` is pi's command line for a sandbox, shared by `launchPi` and print-mode scenarios.
+
+`pi-terminal.e2e.test.ts` tests the driver's terminal on its own, with short Node scripts in place of
+pi: waits that succeed, time out (with the last screen) or stop early when the program exits; quiet
+periods with continuous output and after input; exit codes; resizes reaching the program; keys
+reaching its input; and `stop()` after a program ran, exited on its own, or crashed.
 
 ### The hub's scenarios
 
@@ -75,6 +83,10 @@ It knows nothing about the hub, so it can drive pi with any extension:
 - `hub.e2e.test.ts`: one test per behavior, each in its own sandbox. Assert on the hub state where it
   says what is needed (mode, filter, selection, matches, preview), and on the screen for what only the
   screen shows (pi's pickers, replies, the layout).
+- `hub-lifecycle.e2e.test.ts`: the paths through `index.ts` and the hub's edges: `/exit` in an empty
+  session, `/quit` with the hub open, a new session canceled by an extension (for `/exit` and for a
+  prompt typed in the hub), `/hub` while pi is answering, `pi -c`, `/new`, a corrupted session file,
+  and print mode. `startHub({ extensionPaths })` loads extra extensions from `e2e/fixtures/`.
 
 With the hub's state probe set (`PI_HUB_STATE=<file>`), the hub writes one JSON object to the file
 whenever what it shows changes, and once more when it closes: `restored`, `mode` (`browse`, `filter`
@@ -104,9 +116,9 @@ or reproduce behavior, then write what should hold as a scenario in `hub.e2e.tes
   kitty keyboard protocol, so that path is not exercised.
 - `node-pty` is a native module. It ships prebuilt binaries for Windows and macOS; on Linux, `npm ci`
   compiles it, which needs Python, make and a C++ compiler.
-- On Windows, `node-pty` can keep Node running after the program in the terminal exits on its own,
-  so `drive.ts` ends its process explicitly. Scenarios always stop pi with `stop()`, which does not
-  leave it running.
+- On Windows, `node-pty` keeps the pseudo-terminal open after the program in it exits on its own,
+  which keeps Node running. `stop()` closes it whether or not the program is still running, so every
+  test must end with `stop()`; `drive.ts` also ends its process explicitly.
 - CI runs `npm run e2e` on Ubuntu and Windows after `npm run check` (see below). A scenario that
   times out fails with the last screen in its error, which is all the job log shows of pi.
 

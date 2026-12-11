@@ -115,24 +115,28 @@ export function createPiSandbox(options: PiSandboxOptions = {}): PiSandbox {
   };
 }
 
-export function launchPi(sandbox: PiSandbox, options: PiLaunchOptions): PiTerminal {
-  const extensionArguments = [...options.extensionPaths, FAKE_MODEL_EXTENSION_PATH].flatMap((path) => [
+export function piArguments(extensionPaths: string[], extraArguments: string[] = []): string[] {
+  const extensionArguments = [...extensionPaths, FAKE_MODEL_EXTENSION_PATH].flatMap((path) => [
     "--extension",
     path,
   ]);
+  return [
+    piCliPath(),
+    "--offline",
+    "--no-extensions",
+    "--no-skills",
+    "--no-prompt-templates",
+    ...extensionArguments,
+    "--model",
+    FAKE_MODEL_REFERENCE,
+    ...extraArguments,
+  ];
+}
+
+export function launchPi(sandbox: PiSandbox, options: PiLaunchOptions): PiTerminal {
   return PiTerminal.start({
     command: process.execPath,
-    args: [
-      piCliPath(),
-      "--offline",
-      "--no-extensions",
-      "--no-skills",
-      "--no-prompt-templates",
-      ...extensionArguments,
-      "--model",
-      FAKE_MODEL_REFERENCE,
-      ...(options.args ?? []),
-    ],
+    args: piArguments(options.extensionPaths, options.args),
     cwd: sandbox.workspaceFolder,
     environment: { ...sandbox.environment, ...options.environment },
     columns: options.columns,

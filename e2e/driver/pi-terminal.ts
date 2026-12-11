@@ -217,10 +217,13 @@ export class PiTerminal {
   }
 
   async stop(): Promise<void> {
-    if (!this.hasExited()) {
+    const wasRunning = !this.hasExited();
+    // platform: on Windows the pseudo-terminal stays open after the program exits on its own and keeps
+    // Node running, so it is closed either way; closing one that already closed throws.
+    try {
       this.pty.kill();
-      await Promise.race([this.exited, delay(EXIT_GRACE_PERIOD_MS)]);
-    }
+    } catch {}
+    if (wasRunning) await Promise.race([this.exited, delay(EXIT_GRACE_PERIOD_MS)]);
     for (const subscription of this.subscriptions) subscription.dispose();
     this.terminal.dispose();
   }

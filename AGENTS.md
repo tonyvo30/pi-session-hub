@@ -45,8 +45,10 @@ the screen and the hub's state after each `snapshot` step. See `docs/testing-and
 - `scripts/check-comments.ts` and `scripts/check-duplication.ts`: the comment and rule-of-three checks.
 - `e2e/driver/`: the headless driver, which knows nothing about the hub: a pseudo-terminal running pi,
   the sandbox and the fake model extension.
-- `e2e/hub-run.ts`, `e2e/hub.e2e.test.ts`, `e2e/drive.ts`: the hub's end-to-end scenarios and the
-  `npm run drive` command built on the driver.
+- `e2e/pi-terminal.e2e.test.ts`: tests of the driver's terminal itself, run with `npm run e2e`.
+- `e2e/hub-run.ts`, `e2e/hub.e2e.test.ts`, `e2e/hub-lifecycle.e2e.test.ts`, `e2e/drive.ts`: the hub's
+  end-to-end scenarios (features, and lifecycle in `index.ts`) and the `npm run drive` command.
+- `e2e/fixtures/`: extensions loaded only by scenarios, such as one that cancels new sessions.
 - `docs/`: technical documentation for people and agents working on the code.
 
 Relative imports use the `.ts` extension, so Node can run the files directly and pi's loader can too.
